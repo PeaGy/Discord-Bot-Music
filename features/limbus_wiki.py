@@ -994,7 +994,7 @@ class LimbusWiki(commands.Cog):
 
     def _init_db_sync(self) -> None:
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS wiki_pages (
@@ -1037,6 +1037,7 @@ class LimbusWiki(commands.Cog):
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (INDEX_VERSION,),
                 )
+            db.commit()
 
     async def _api_get(self, **params) -> dict:
         if not self.session:
@@ -1068,7 +1069,7 @@ class LimbusWiki(commands.Cog):
     def _cached_asset_sync(
         self, pageid: int, *, revid: int | None = None
     ) -> dict | None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT pageid, title, revid, file_title, original_url, "
                 "thumbnail_url, synced_at FROM wiki_assets WHERE pageid = ?",
@@ -1081,7 +1082,7 @@ class LimbusWiki(commands.Cog):
         return result
 
     def _upsert_asset_sync(self, asset: dict, revid: int) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute(
                 """
                 INSERT INTO wiki_assets(
@@ -1106,9 +1107,10 @@ class LimbusWiki(commands.Cog):
                     int(time.time()),
                 ),
             )
+            db.commit()
 
     def _asset_status_sync(self) -> dict:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT COUNT(*) AS total, "
                 "SUM(CASE WHEN thumbnail_url != '' OR original_url != '' THEN 1 ELSE 0 END) "
@@ -1121,7 +1123,7 @@ class LimbusWiki(commands.Cog):
         }
 
     def _missing_asset_pages_sync(self) -> list[tuple[WikiPage, str]]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 """
                 SELECT p.pageid, p.title, p.url, p.revid, p.timestamp, p.text
@@ -1320,7 +1322,7 @@ class LimbusWiki(commands.Cog):
 
     def _upsert_page_sync(self, page: WikiPage) -> int:
         chunks = _chunk_page(page.title, page.text)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("DELETE FROM wiki_chunks WHERE pageid = ?", (page.pageid,))
             db.execute(
                 """
@@ -1343,6 +1345,7 @@ class LimbusWiki(commands.Cog):
                     for section, _ordinal, content in chunks
                 ],
             )
+            db.commit()
         return len(chunks)
 
     async def _upsert_page(self, page: WikiPage) -> int:
@@ -1350,14 +1353,14 @@ class LimbusWiki(commands.Cog):
             return await asyncio.to_thread(self._upsert_page_sync, page)
 
     def _known_revisions_sync(self) -> dict[int, int]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             return {
                 int(row["pageid"]): int(row["revid"])
                 for row in db.execute("SELECT pageid, revid FROM wiki_pages")
             }
 
     def _delete_missing_sync(self, live_ids: set[int]) -> int:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             existing = {
                 int(row[0]) for row in db.execute("SELECT pageid FROM wiki_pages")
             }
@@ -1365,15 +1368,17 @@ class LimbusWiki(commands.Cog):
             for pageid in missing:
                 db.execute("DELETE FROM wiki_chunks WHERE pageid = ?", (pageid,))
                 db.execute("DELETE FROM wiki_pages WHERE pageid = ?", (pageid,))
+            db.commit()
             return len(missing)
 
     def _set_meta_sync(self, key: str, value: str) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute(
                 "INSERT INTO wiki_meta(key, value) VALUES(?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (key, value),
             )
+            db.commit()
 
     @staticmethod
     def _nursefather_context(page: WikiPage) -> dict:
@@ -1440,7 +1445,7 @@ class LimbusWiki(commands.Cog):
         return self._nursefather_context(page)
 
     def _page_by_title_sync(self, title: str) -> WikiPage | None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT pageid, title, url, revid, timestamp, text "
                 "FROM wiki_pages WHERE title = ? COLLATE NOCASE",
@@ -1499,7 +1504,7 @@ class LimbusWiki(commands.Cog):
                 expanded.add(token)
         if not expanded:
             return None
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT pageid, title, url, revid, timestamp, text FROM wiki_pages "
                 "WHERE title NOT LIKE '%/%'"
@@ -1523,7 +1528,7 @@ class LimbusWiki(commands.Cog):
 
     def _ego_pages_for_sinner_sync(self, sinner: str) -> list[WikiPage]:
         """Return true E.G.O pages, excluding Identities whose title contains E.G.O."""
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT pageid, title, url, revid, timestamp, text FROM wiki_pages "
                 "WHERE title LIKE ? COLLATE NOCASE "
@@ -1543,7 +1548,7 @@ class LimbusWiki(commands.Cog):
 
     def _identity_pages_for_sinner_sync(self, sinner: str) -> list[WikiPage]:
         """Return every playable Identity for one Sinner from parsed wiki pages."""
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT pageid, title, url, revid, timestamp, text FROM wiki_pages "
                 "WHERE title LIKE ? COLLATE NOCASE AND title NOT LIKE '%/%' "
@@ -1569,7 +1574,7 @@ class LimbusWiki(commands.Cog):
         wanted = {token for token in normalized.split() if token not in ignored}
         if not wanted:
             return None
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT pageid, title, url, revid, timestamp, text FROM wiki_pages "
                 "WHERE title NOT LIKE '%/%' AND title NOT LIKE '%::%' "
@@ -2131,7 +2136,7 @@ class LimbusWiki(commands.Cog):
         match = _fts_query(expanded_query)
         if not match:
             return [], None
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 """
                 SELECT c.pageid, c.title, c.section, c.content,
