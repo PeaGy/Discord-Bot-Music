@@ -152,6 +152,7 @@ Token được lưu cục bộ và tự refresh. Nếu không dùng OAuth, đặ
 Trong Discord Developer Portal:
 
 - Nếu bật `WELCOME_ENABLED=true`, bật **Server Members Intent** tại trang **Bot**.
+- Nếu bật `PRESENCE_TRACKING_ENABLED=true`, bật **Presence Intent** (và **Server Members Intent** nếu Welcome chưa bật) tại trang **Bot**.
 
 1. Mời bot với scope `bot` và `applications.commands`.
 2. Cứ cấp quyền mạnh nhất cho bot.
@@ -345,6 +346,20 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 ## Download Gateway (tùy chọn)
 
 Gateway cho file vượt giới hạn Discord chạy tại `127.0.0.1:8765`; Cloudflare Tunnel ánh xạ domain tải về cổng này.
+
+## Presence Gateway (tùy chọn, peagy.com)
+
+Peto có thể mirror Discord presence của allowlist nhỏ (mặc định chỉ PeagyKyo) cho trang cá nhân **peagy.com**:
+
+| Browser (same-origin) | Upstream (Peto) |
+| --- | --- |
+| `GET /api/presence/health` | `http://127.0.0.1:8767/api/presence/health` |
+| `GET /api/presence/users/<id>` | `http://127.0.0.1:8767/api/presence/users/<id>` |
+
+- Bật bằng `PRESENCE_TRACKING_ENABLED=true` và `PRESENCE_ALLOWLIST_IDS=…` (xem `.env.example`).
+- Gateway chỉ nghe loopback; Caddy thêm `handle /api/presence* { reverse_proxy 127.0.0.1:8767 }` **trước** `file_server`, không strip path.
+- Không nhúng bearer token vào JS công khai. `PRESENCE_GATEWAY_TOKEN` chỉ dùng khi muốn khóa thêm cổng nội bộ.
+- Sau restart, cache trống đến khi có `PRESENCE_UPDATE` kế tiếp. Sample HTML: `scripts/manual/presence_widget_sample.html`.
 
 ## Dữ liệu được tạo khi chạy
 

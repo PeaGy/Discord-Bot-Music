@@ -69,6 +69,9 @@ not part of the normal unit suite.
   Points, per-guild collections, and weekly rankings.
 - `features/economy.py`: activity rewards, economy commands, and weekly posts.
 - `features/welcome.py` / `assets/welcome_teto.gif`: member welcome system.
+- `features/presence_tracker.py`: allowlist-only Discord presence snapshots in RAM.
+- `features/presence_gateway.py`: loopback aiohttp on `127.0.0.1:8767` serving
+  `/api/presence/health` and `/api/presence/users/{id}` for peagy.com via Caddy.
 - `guild_settings.py` / `guild_settings.db`: per-guild notification channels,
   roles, enablement, and legacy `.env` fallback handling.
 - `tests/`: offline-first unit and regression tests.
@@ -238,6 +241,18 @@ The configured welcome channel needs View Channel, Send Messages, Embed Links, a
 Attach Files. `WELCOME_RULES_CHANNEL_ID` and `WELCOME_ROLES_CHANNEL_ID` create safe,
 clickable channel mentions. The bundled GIF is used by default so a signed Discord
 CDN URL cannot expire. `/welcome preview` is owner-only.
+
+## Presence gateway (peagy.com)
+
+`PRESENCE_TRACKING_ENABLED=true` enables `intents.presences` (and `intents.members`
+if Welcome is off) in `bot.py`. Production also needs **Presence Intent** in the
+Discord Developer Portal. Only IDs in `PRESENCE_ALLOWLIST_IDS` are stored or
+served; default product allowlist is PeagyKyo (`447975972147298305`). The gateway
+binds loopback `PRESENCE_GATEWAY_HOST`:`PRESENCE_GATEWAY_PORT` (default
+`127.0.0.1:8767`) and mounts public paths under `/api/presence…` so Caddy can
+`reverse_proxy` `/api/presence*` with no strip. Refuse non-loopback binds. Do not
+SSH or edit Caddy from coding agents — Yui owns peagy.com proxy at deploy time.
+Snapshots are in-memory only; empty after restart until the next presence event.
 
 ## Tests and completion criteria
 

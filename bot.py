@@ -20,12 +20,20 @@ class MusicBot(commands.Bot):
         intents = discord.Intents.default()
         intents.message_content = True
         intents.voice_states = True
-        intents.members = os.getenv("WELCOME_ENABLED", "false").strip().lower() not in {
-            "0",
-            "false",
-            "no",
-            "off",
-        }
+
+        def _env_flag(name: str) -> bool:
+            return os.getenv(name, "false").strip().lower() not in {
+                "0",
+                "false",
+                "no",
+                "off",
+            }
+
+        # Presence updates cần cả Members + Presence Intent (Portal + intents).
+        welcome_enabled = _env_flag("WELCOME_ENABLED")
+        presence_enabled = _env_flag("PRESENCE_TRACKING_ENABLED")
+        intents.members = welcome_enabled or presence_enabled
+        intents.presences = presence_enabled
 
         super().__init__(
             command_prefix="!",

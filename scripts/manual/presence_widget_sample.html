@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>Peto Presence sample — peagy.com</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; padding: 0 1rem; }
+    #status { font-weight: 600; }
+    #meta { color: #555; font-size: 0.9rem; }
+    #activity { margin-top: 0.75rem; white-space: pre-wrap; }
+    code { font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <h1>Peto Presence</h1>
+  <p>Sample widget for <strong>peagy.com</strong>. Deploy under the static root and
+  keep the relative fetch path (Caddy proxies <code>/api/presence*</code> → Peto
+  <code>127.0.0.1:8767</code> with no strip).</p>
+  <p id="status">Đang tải…</p>
+  <p id="meta"></p>
+  <div id="activity"></div>
+  <script>
+    // PeagyKyo — only allowlisted id Peto will serve.
+    const USER_ID = "447975972147298305";
+    const ENDPOINT = `/api/presence/users/${USER_ID}`;
+
+    async function refresh() {
+      const statusEl = document.getElementById("status");
+      const metaEl = document.getElementById("meta");
+      const activityEl = document.getElementById("activity");
+      try {
+        const res = await fetch(ENDPOINT, { cache: "no-store" });
+        const body = await res.json();
+        if (!res.ok || !body.success) {
+          statusEl.textContent = `Chưa có presence (${res.status}: ${body.code || body.error || "error"})`;
+          metaEl.textContent = "";
+          activityEl.textContent = "";
+          return;
+        }
+        const data = body.data;
+        const user = data.discord_user || {};
+        statusEl.textContent = `${user.global_name || user.username || USER_ID}: ${data.discord_status}`;
+        const clients = [
+          data.active_on_discord_desktop && "desktop",
+          data.active_on_discord_mobile && "mobile",
+          data.active_on_discord_web && "web",
+        ].filter(Boolean);
+        metaEl.textContent = `Cập nhật: ${data.updated_at || "?"} · ${clients.join(", ") || "không client"}`;
+        if (data.spotify) {
+          activityEl.textContent = `Spotify: ${data.spotify.song} — ${data.spotify.artist}`;
+        } else if (data.activities && data.activities.length) {
+          activityEl.textContent = data.activities
+            .map((a) => [a.name, a.details, a.state].filter(Boolean).join(" · "))
+            .join("\n");
+        } else {
+          activityEl.textContent = "Không có activity.";
+        }
+      } catch (err) {
+        statusEl.textContent = "Lỗi mạng / gateway chưa sẵn sàng.";
+        metaEl.textContent = String(err);
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 15000);
+  </script>
+</body>
+</html>
