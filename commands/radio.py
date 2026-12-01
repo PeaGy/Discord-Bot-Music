@@ -25,7 +25,7 @@ class RadioView(discord.ui.View):
         
         # Query checking removed, directly fetch top 500 stations
         async with aiohttp.ClientSession() as session:
-            async with session.get(url, params=params, headers={'User-Agent': 'Jukebox Bot'}) as response:
+            async with session.get(url, params=params, headers={'User-Agent': 'PetoDiscordBot/1.0 (radio)'}) as response:
                 if response.status == 200:
                     self.stations = await response.json()
                     self.total_pages = max(1, (len(self.stations) + self.limit - 1) // self.limit)

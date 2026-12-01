@@ -5,11 +5,11 @@ agents; `README.md` remains the user-facing product documentation.
 
 ## Project intent
 
-Peto (repository name: Tracen Jukebox) is a Vietnamese-first Discord bot built on
-`discord.py`. It combines music/voice playback, media downloads, Grok chat and
-memory, image tools, Limbus Company knowledge, game notifications, and community
-utilities. Preserve the existing conversational tone and Discord UX when making
-changes. User-facing copy should normally be natural Vietnamese.
+Peto is a Vietnamese-first Discord bot built on `discord.py`. It combines
+music/voice playback, media downloads, Grok chat and memory, image tools,
+Limbus Company knowledge, game notifications, and community utilities.
+Preserve the existing conversational tone and Discord UX when making changes.
+User-facing copy should normally be natural Vietnamese.
 
 The production deployment is an Ubuntu VPS at `/home/ubuntu/peto`, managed by the
 `peto.service` systemd unit. The same repository is also run on Windows for local
