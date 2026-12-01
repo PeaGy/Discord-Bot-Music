@@ -167,7 +167,7 @@ def render_solution_png(problem_text: str, solution: str) -> io.BytesIO:
     draw.line((margin, y + 16, width - margin, y + 16), fill=(78, 80, 88), width=2)
     draw.text(
         (margin, y + 30),
-        "Tracen Jukebox • Peto Study Mode",
+        "Peto • Study Mode",
         font=small_font,
         fill=(170, 170, 176),
     )
