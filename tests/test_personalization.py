@@ -182,8 +182,8 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
                 await chat._ask_grok(self.message(1, guild_id), request)
                 args = chat._create_response.await_args.kwargs
                 self.assertNotIn(PREFERENCE.instructions, args["instructions"])
-                self.assertIn(PREFERENCE.instructions, args["input_data"][-2]["content"])
-                self.assertEqual(args["input_data"][-2]["role"], "user")
+                self.assertIn(PREFERENCE.instructions, args["input_data"][0]["content"])
+                self.assertEqual(args["input_data"][0]["role"], "user")
                 self.assertTrue(args["input_data"][-1]["content"].endswith(request))
                 self.assertNotIn(OTHER.instructions, str(args["input_data"]))
 
@@ -194,11 +194,48 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
             policy=GuildAIPolicy(guild_id=10),
         )
         args = chat._create_response.await_args.kwargs
-        self.assertIn(PREFERENCE.instructions, args["input_data"][-2]["content"])
+        self.assertIn(PREFERENCE.instructions, args["input_data"][0]["content"])
         self.assertNotIn(OTHER.instructions, str(args["input_data"]))
         self.assertFalse(args["use_tools"])
         history = await user_memory.get_history(20, 1, SERVER, 10)
         self.assertNotIn(PREFERENCE.instructions, str(history))
+
+    async def test_reply_question_is_not_answered_about_personalization(self):
+        # Hồi quy: preference từng nằm ngay trước "cậu ta nói gì thế", nên Grok
+        # tưởng đó là lời của người được reply và tóm tắt nó ra kênh công khai.
+        await self.save(1, PREFERENCE)
+        chat = self.make_chat()
+        reply_context = (
+            "## Chuỗi tin nhắn đang được reply (cũ → mới)\n"
+            "- Ducky (user_id=2): 食べたい"
+        )
+        request = "@Pearto cậu ta nói gì thế"
+
+        await chat._ask_grok(self.message(1, 10), request, reply_context=reply_context)
+
+        args = chat._create_response.await_args.kwargs
+        input_data = args["input_data"]
+        self.assertIn(PREFERENCE.instructions, input_data[0]["content"])
+        self.assertIn("không phải tin nhắn trong kênh", input_data[0]["content"])
+        current = input_data[-1]["content"]
+        self.assertTrue(current.endswith(request))
+        self.assertIn("食べたい", current)
+        self.assertNotIn(PREFERENCE.instructions, current)
+        self.assertNotIn(PREFERENCE.instructions, str(input_data[1:]))
+        self.assertNotIn("食べたい", args["instructions"])
+        self.assertNotIn(PREFERENCE.instructions, args["instructions"])
+
+    async def test_reply_context_reaches_search_synthesis(self):
+        chat = self.make_chat()
+        chat._resolve_tool_calls = AsyncMock(return_value=(
+            [_ToolCall("search_web", {"query": "tabetai"}, "1")], None,
+        ))
+        chat._handle_search_tool = AsyncMock(return_value="Nghĩa là muốn ăn.")
+        await chat._ask_grok(
+            self.message(1, 10), "cậu ta nói gì thế",
+            reply_context="- Ducky (user_id=2): 食べたい",
+        )
+        self.assertIn("食べたい", chat._handle_search_tool.await_args.args[2])
 
     async def test_anonymous_or_disabled_memory_never_loads_preference(self):
         await self.save(1, PREFERENCE)
