@@ -20,6 +20,8 @@ from guild_ai_settings import (
 )
 from guild_feature_toggles import (
     ART_CATEGORY,
+    MEDIA_CATEGORY,
+    MEDIA_EMBEDS_CATEGORY,
     GuildFeatureToggle,
     GuildFeatureToggleStore,
 )
@@ -603,7 +605,7 @@ class ArtSettingsView(discord.ui.View):
                 "Gồm `/art`, `/wallpaper`, `/artinfo`, `/artecchi`, `/artnsfw`.\n"
                 "Công tắc này **không** tắt Chat AI hay tìm ảnh Danbooru "
                 "trong hội thoại AI (xem `/settings ai`).\n"
-                "Nhạc và `/download` không bị ảnh hưởng.\n\n"
+                "Nhạc và Media (`/settings media`) là công tắc riêng.\n\n"
                 "Server mới mời Peto mặc định **bật** Danbooru. "
                 "Server đã có bot giữ nguyên hành vi cũ cho đến khi bạn đổi ở đây."
             ),
@@ -649,6 +651,153 @@ class ArtSettingsView(discord.ui.View):
         await self.replace(interaction)
 
 
+class MediaSettingsView(discord.ui.View):
+    """Guild toggles for /download and social embeds (independent of Chat AI / Art)."""
+
+    def __init__(
+        self,
+        cog: "Settings",
+        guild_id: int,
+        user_id: int,
+        download_toggle: GuildFeatureToggle,
+        embeds_toggle: GuildFeatureToggle,
+    ):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.store = cog.feature_store
+        self.guild_id = int(guild_id)
+        self.user_id = int(user_id)
+        self.download_toggle = download_toggle
+        self.embeds_toggle = embeds_toggle
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        download_on = bool(self.download_toggle.enabled)
+        embeds_on = bool(self.embeds_toggle.enabled)
+        self.enable_download.disabled = download_on
+        self.disable_download.disabled = not download_on
+        self.enable_download.style = (
+            discord.ButtonStyle.secondary if download_on else discord.ButtonStyle.success
+        )
+        self.disable_download.style = (
+            discord.ButtonStyle.danger if download_on else discord.ButtonStyle.secondary
+        )
+        self.enable_embeds.disabled = embeds_on
+        self.disable_embeds.disabled = not embeds_on
+        self.enable_embeds.style = (
+            discord.ButtonStyle.secondary if embeds_on else discord.ButtonStyle.success
+        )
+        self.disable_embeds.style = (
+            discord.ButtonStyle.danger if embeds_on else discord.ButtonStyle.secondary
+        )
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Hãy mở bảng `/settings media` của riêng bạn.", ephemeral=True
+            )
+            return False
+        if interaction.guild_id != self.guild_id or not (
+            can_manage_guild(interaction) or await self.cog.bot.is_owner(interaction.user)
+        ):
+            await interaction.response.send_message(
+                "❌ Bạn cần quyền **Manage Server** để thay đổi cấu hình này.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def build_embed(self) -> discord.Embed:
+        download_on = bool(self.download_toggle.enabled)
+        embeds_on = bool(self.embeds_toggle.enabled)
+        download_status = "🟢 Đang bật" if download_on else "🔴 Đang tắt"
+        embeds_status = "🟢 Đang bật" if embeds_on else "🔴 Đang tắt"
+        both_on = download_on and embeds_on
+        embed = discord.Embed(
+            title="📥 Cấu hình Media",
+            description=(
+                f"**`/download`:** {download_status}\n"
+                f"**Social embed** (Pixiv / X·Twitter / Instagram): {embeds_status}\n\n"
+                "Hai công tắc độc lập — tắt tải file không ảnh hưởng preview link, "
+                "và ngược lại.\n"
+                "`/saucy`, `/sticker`, `/emoji` vẫn luôn sẵn sàng.\n"
+                "Không liên quan Chat AI (`/settings ai`) hay Danbooru "
+                "(`/settings art`). Nhạc không có công tắc tắt.\n\n"
+                "Server mới mời Peto mặc định **bật** cả hai. "
+                "Server đã có bot giữ nguyên hành vi cũ cho đến khi bạn đổi ở đây."
+            ),
+            color=0x57F287 if both_on else (0xFEE75C if download_on or embeds_on else 0xED4245),
+        )
+        embed.set_footer(
+            text="Chỉ người có quyền Manage Server hoặc chủ bot mới thay đổi được."
+        )
+        return embed
+
+    async def replace(self, interaction: discord.Interaction) -> None:
+        view = await self.cog.create_media_view(self.guild_id, self.user_id)
+        await interaction.response.edit_message(embed=await view.build_embed(), view=view)
+
+    @discord.ui.button(
+        label="Bật /download",
+        emoji="🟢",
+        style=discord.ButtonStyle.success,
+        row=0,
+    )
+    async def enable_download(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.set_enabled(
+            self.guild_id, MEDIA_CATEGORY, True, interaction.user.id
+        )
+        await self.replace(interaction)
+
+    @discord.ui.button(
+        label="Tắt /download",
+        emoji="🔴",
+        style=discord.ButtonStyle.danger,
+        row=0,
+    )
+    async def disable_download(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.set_enabled(
+            self.guild_id, MEDIA_CATEGORY, False, interaction.user.id
+        )
+        await self.replace(interaction)
+
+    @discord.ui.button(
+        label="Bật social embed",
+        emoji="🟢",
+        style=discord.ButtonStyle.success,
+        row=1,
+    )
+    async def enable_embeds(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.set_enabled(
+            self.guild_id, MEDIA_EMBEDS_CATEGORY, True, interaction.user.id
+        )
+        await self.replace(interaction)
+
+    @discord.ui.button(
+        label="Tắt social embed",
+        emoji="🔴",
+        style=discord.ButtonStyle.danger,
+        row=1,
+    )
+    async def disable_embeds(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.set_enabled(
+            self.guild_id, MEDIA_EMBEDS_CATEGORY, False, interaction.user.id
+        )
+        await self.replace(interaction)
+
+
 class Settings(commands.Cog):
     settings = app_commands.Group(
         name="settings",
@@ -663,6 +812,7 @@ class Settings(commands.Cog):
         self.feature_store = GuildFeatureToggleStore()
         self._ai_guilds_seeded = False
         self._art_guilds_seeded = False
+        self._media_guilds_seeded = False
 
     async def cog_load(self) -> None:
         await self.store.init()
@@ -678,6 +828,12 @@ class Settings(commands.Cog):
         if not self._art_guilds_seeded:
             await self.feature_store.seed_existing_guilds(guild_ids, ART_CATEGORY)
             self._art_guilds_seeded = True
+        if not self._media_guilds_seeded:
+            await self.feature_store.seed_existing_guilds(guild_ids, MEDIA_CATEGORY)
+            await self.feature_store.seed_existing_guilds(
+                guild_ids, MEDIA_EMBEDS_CATEGORY
+            )
+            self._media_guilds_seeded = True
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild) -> None:
@@ -686,6 +842,13 @@ class Settings(commands.Cog):
         if self._art_guilds_seeded:
             await self.feature_store.ensure(
                 int(guild.id), ART_CATEGORY, legacy=False
+            )
+        if self._media_guilds_seeded:
+            await self.feature_store.ensure(
+                int(guild.id), MEDIA_CATEGORY, legacy=False
+            )
+            await self.feature_store.ensure(
+                int(guild.id), MEDIA_EMBEDS_CATEGORY, legacy=False
             )
 
     async def _allowed(self, interaction: discord.Interaction) -> bool:
@@ -781,6 +944,15 @@ class Settings(commands.Cog):
         toggle = await self.feature_store.ensure(guild_id, ART_CATEGORY)
         return ArtSettingsView(self, guild_id, user_id, toggle)
 
+    async def create_media_view(self, guild_id: int, user_id: int) -> MediaSettingsView:
+        download_toggle = await self.feature_store.ensure(guild_id, MEDIA_CATEGORY)
+        embeds_toggle = await self.feature_store.ensure(
+            guild_id, MEDIA_EMBEDS_CATEGORY
+        )
+        return MediaSettingsView(
+            self, guild_id, user_id, download_toggle, embeds_toggle
+        )
+
     @settings.command(
         name="ai",
         description="Bật/tắt Chat AI, chọn kênh/role, khả năng và chống spam",
@@ -817,6 +989,20 @@ class Settings(commands.Cog):
         if not await self._allowed(interaction):
             return
         view = await self.create_art_view(
+            int(interaction.guild_id), interaction.user.id
+        )
+        await interaction.response.send_message(
+            embed=await view.build_embed(), view=view, ephemeral=True
+        )
+
+    @settings.command(
+        name="media",
+        description="Bật/tắt /download và social embed trên server này",
+    )
+    async def media(self, interaction: discord.Interaction) -> None:
+        if not await self._allowed(interaction):
+            return
+        view = await self.create_media_view(
             int(interaction.guild_id), interaction.user.id
         )
         await interaction.response.send_message(

@@ -19,11 +19,13 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 - `/download` tải MP3/MP4 từ YouTube, video không watermark hoặc ảnh TikTok, và video/ảnh/GIF từ X/Twitter.
 - Chọn định dạng, chất lượng và nhận file qua panel riêng tư. File lớn có thể dùng liên kết tải tạm thời nếu đã cấu hình Download Gateway.
 - Hỗ trợ video công khai dưới 60 phút; không hỗ trợ playlist, livestream, Facebook hoặc tải file Instagram.
+- Quản trị viên bật/tắt `/download` bằng `/settings media` (mặc định bật trên server mới).
 
 ### 🔗Social Embed
 
 - Hiển thị bài Pixiv, X/Twitter và Instagram thành bản xem trước dễ đọc ngay trong Discord; hỗ trợ cả Pixiv Ugoira.
 - Cần quyền **Manage Messages** để ẩn bản xem trước mặc định. Thêm `fxignore` hoặc `peto-noembed` vào tin nhắn để bỏ qua.
+- Công tắc riêng trên `/settings media` (độc lập với `/download`; mặc định bật trên server mới).
 
 ### 🤖Trợ lý AI
 
@@ -228,7 +230,7 @@ Vào kênh voice trước khi phát nhạc; các thao tác quản lý hàng ch�
 
 | Lệnh | Chức năng |
 | --- | --- |
-| `/download <link> [format]` | Mở panel tải media YouTube, TikTok hoặc X/Twitter; chọn tự động, MP3 hoặc MP4. |
+| `/download <link> [format]` | Mở panel tải media YouTube, TikTok hoặc X/Twitter; chọn tự động, MP3 hoặc MP4. Quản trị viên tắt/bật bằng `/settings media`. |
 | `/art [tags]` | Tìm ảnh anime SFW trên Danbooru. |
 | `/wallpaper [huong] [tags]` | Tìm hình nền ngang hoặc dọc. |
 | `/artinfo <id>` | Xem tác giả, nguồn và tag của bài Danbooru; nội dung NSFW cần kênh phù hợp. |
@@ -296,6 +298,7 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 | `/settings notifications <feature> [target]` | Chọn kênh, role và bật/tắt thông báo reset, gift code hoặc Project Moon. |
 | `/settings ai [capability]` | Bật/tắt Chat AI, chọn kênh/role, chế độ trò chuyện, các khả năng và giới hạn chống spam. Server mới mời mặc định tắt Chat AI. |
 | `/settings art` | Bật/tắt lệnh Danbooru `/art*` trên server. Mặc định bật trên server mới; không phụ thuộc Chat AI. |
+| `/settings media` | Bật/tắt `/download` và social embed (Pixiv / X·Twitter / Instagram) trên server. Hai công tắc độc lập; mặc định bật trên server mới. |
 | `/economy status` | Xem trạng thái và cấu hình Economy của server. |
 | `/economy enable` | Bật kiếm Peto Points và gacha có lưu bộ sưu tập. |
 | `/economy disable` | Tắt Economy; số dư và bộ sưu tập đã có vẫn được giữ. |

@@ -4,10 +4,15 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from commands.danbooru import Danbooru
-from commands.settings import ArtSettingsView, Settings
+from commands.settings import ArtSettingsView, MediaSettingsView, Settings
+from features.media_downloader import MediaDownloader
+from features.social_embeds import SocialEmbeds
 from guild_feature_toggles import (
     ART_CATEGORY,
     ART_DISABLED_MESSAGE,
+    MEDIA_CATEGORY,
+    MEDIA_DOWNLOAD_DISABLED_MESSAGE,
+    MEDIA_EMBEDS_CATEGORY,
     GuildFeatureToggle,
     GuildFeatureToggleStore,
 )
@@ -26,12 +31,36 @@ class GuildFeatureToggleStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.store.is_enabled(99, ART_CATEGORY))
         self.assertIsNone(await self.store.get(99, ART_CATEGORY))
 
+    async def test_missing_row_treats_media_toggles_as_enabled(self):
+        self.assertTrue(await self.store.is_enabled(99, MEDIA_CATEGORY))
+        self.assertTrue(await self.store.is_enabled(99, MEDIA_EMBEDS_CATEGORY))
+        self.assertIsNone(await self.store.get(99, MEDIA_CATEGORY))
+        self.assertIsNone(await self.store.get(99, MEDIA_EMBEDS_CATEGORY))
+
     async def test_new_guild_ensure_defaults_art_on(self):
         toggle = await self.store.ensure(42, ART_CATEGORY, legacy=False)
         self.assertEqual(toggle.category, ART_CATEGORY)
         self.assertTrue(toggle.enabled)
         self.assertFalse(toggle.legacy)
         self.assertTrue(await self.store.is_enabled(42, ART_CATEGORY))
+
+    async def test_new_guild_ensure_defaults_media_on(self):
+        download = await self.store.ensure(42, MEDIA_CATEGORY, legacy=False)
+        embeds = await self.store.ensure(42, MEDIA_EMBEDS_CATEGORY, legacy=False)
+        self.assertTrue(download.enabled)
+        self.assertTrue(embeds.enabled)
+        self.assertFalse(download.legacy)
+        self.assertFalse(embeds.legacy)
+
+    async def test_media_download_and_embeds_are_independent(self):
+        await self.store.ensure(7, MEDIA_CATEGORY)
+        await self.store.ensure(7, MEDIA_EMBEDS_CATEGORY)
+        await self.store.set_enabled(7, MEDIA_CATEGORY, False, 1)
+        self.assertFalse(await self.store.is_enabled(7, MEDIA_CATEGORY))
+        self.assertTrue(await self.store.is_enabled(7, MEDIA_EMBEDS_CATEGORY))
+        await self.store.set_enabled(7, MEDIA_EMBEDS_CATEGORY, False, 1)
+        self.assertFalse(await self.store.is_enabled(7, MEDIA_EMBEDS_CATEGORY))
+        self.assertFalse(await self.store.is_enabled(7, MEDIA_CATEGORY))
 
     async def test_ensure_does_not_rewrite_existing_toggle(self):
         await self.store.ensure(7, ART_CATEGORY, legacy=True)
@@ -56,6 +85,24 @@ class GuildFeatureToggleStoreTests(unittest.IsolatedAsyncioTestCase):
         # Already-seeded guilds stay ON even after later seed passes.
         self.assertTrue((await self.store.get(1, ART_CATEGORY)).enabled)
 
+    async def test_media_rollout_seeds_both_categories_independently(self):
+        await self.store.seed_existing_guilds([1], MEDIA_CATEGORY)
+        await self.store.seed_existing_guilds([1], MEDIA_EMBEDS_CATEGORY)
+        download = await self.store.get(1, MEDIA_CATEGORY)
+        embeds = await self.store.get(1, MEDIA_EMBEDS_CATEGORY)
+        self.assertTrue(download.enabled)
+        self.assertTrue(embeds.enabled)
+        self.assertTrue(download.legacy)
+        self.assertTrue(embeds.legacy)
+
+        await self.store.set_enabled(1, MEDIA_CATEGORY, False, 9)
+        await self.store.seed_existing_guilds([1, 2], MEDIA_CATEGORY)
+        # Existing download off stays off; new guild gets ON without legacy.
+        self.assertFalse((await self.store.get(1, MEDIA_CATEGORY)).enabled)
+        second = await self.store.get(2, MEDIA_CATEGORY)
+        self.assertTrue(second.enabled)
+        self.assertFalse(second.legacy)
+
     async def test_set_enabled_persists_off_and_on(self):
         await self.store.ensure(5, ART_CATEGORY)
         off = await self.store.set_enabled(5, ART_CATEGORY, False, 9)
@@ -79,7 +126,7 @@ class ArtSettingsPanelTests(unittest.IsolatedAsyncioTestCase):
         cog.feature_store = self.store
         self.assertEqual(
             {command.name for command in cog.settings.commands},
-            {"notifications", "ai", "art"},
+            {"notifications", "ai", "art", "media"},
         )
         toggle = GuildFeatureToggle(
             guild_id=1,
@@ -94,6 +141,46 @@ class ArtSettingsPanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Danbooru", embed.description or "")
         self.assertIn("Đang bật", embed.description or "")
         self.assertIn("/settings ai", embed.description or "")
+        self.assertLessEqual(len(embed.description or ""), 4096)
+
+
+class MediaSettingsPanelTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = GuildFeatureToggleStore(Path(self.tempdir.name) / "settings.db")
+        await self.store.init()
+
+    async def asyncTearDown(self):
+        self.tempdir.cleanup()
+
+    async def test_media_settings_panel_shows_both_toggles(self):
+        cog = Settings(bot=object())
+        cog.feature_store = self.store
+        download = GuildFeatureToggle(
+            guild_id=1,
+            category=MEDIA_CATEGORY,
+            enabled=True,
+            updated_by=0,
+            updated_at=0,
+        )
+        embeds = GuildFeatureToggle(
+            guild_id=1,
+            category=MEDIA_EMBEDS_CATEGORY,
+            enabled=False,
+            updated_by=0,
+            updated_at=0,
+        )
+        view = MediaSettingsView(
+            cog, guild_id=1, user_id=2, download_toggle=download, embeds_toggle=embeds
+        )
+        self.assertEqual(len(view.children), 4)
+        embed = await view.build_embed()
+        self.assertIn("/download", embed.description or "")
+        self.assertIn("Social embed", embed.description or "")
+        self.assertIn("Đang bật", embed.description or "")
+        self.assertIn("Đang tắt", embed.description or "")
+        self.assertIn("/settings ai", embed.description or "")
+        self.assertIn("/settings art", embed.description or "")
         self.assertLessEqual(len(embed.description or ""), 4096)
 
 
@@ -138,6 +225,110 @@ class DanbooruArtGateTests(unittest.IsolatedAsyncioTestCase):
         interaction.response.defer.assert_awaited_once()
         interaction.response.send_message.assert_not_awaited()
         interaction.followup.send.assert_awaited_once()
+
+
+class MediaDownloadGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_download_command_denies_when_media_off(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=False)
+        cog = MediaDownloader(bot=MagicMock())
+        cog.feature_store = store
+
+        interaction = MagicMock()
+        interaction.guild_id = 22
+        interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+
+        await cog.download_command.callback(
+            cog, interaction, link="https://youtu.be/dQw4w9WgXcQ", format="auto"
+        )
+
+        interaction.response.send_message.assert_awaited_once()
+        denial = interaction.response.send_message.await_args.args[0]
+        self.assertEqual(denial, MEDIA_DOWNLOAD_DISABLED_MESSAGE)
+        interaction.response.defer.assert_not_awaited()
+        store.is_enabled.assert_awaited_once_with(22, MEDIA_CATEGORY)
+
+    async def test_download_command_allows_dm_without_toggle_check(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=False)
+        cog = MediaDownloader(bot=MagicMock())
+        cog.feature_store = store
+
+        interaction = MagicMock()
+        interaction.guild_id = None
+        interaction.response.send_message = AsyncMock()
+
+        await cog.download_command.callback(
+            cog, interaction, link="https://example.com/not-supported", format="auto"
+        )
+
+        store.is_enabled.assert_not_awaited()
+        interaction.response.send_message.assert_awaited_once()
+        message = interaction.response.send_message.await_args.args[0]
+        self.assertIn("YouTube", message)
+
+
+class SocialEmbedsGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_on_message_skips_when_embeds_off(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=False)
+        cog = SocialEmbeds(bot=MagicMock())
+        cog.feature_store = store
+
+        message = MagicMock()
+        message.author.bot = False
+        message.webhook_id = None
+        message.content = "https://www.pixiv.net/artworks/123"
+        message.guild = MagicMock()
+        message.guild.id = 33
+
+        with patch(
+            "features.social_embeds.social_links_from_text",
+            return_value=[MagicMock()],
+        ) as parse:
+            await cog.on_message(message)
+
+        store.is_enabled.assert_awaited_once_with(33, MEDIA_EMBEDS_CATEGORY)
+        parse.assert_not_called()
+
+    async def test_on_message_runs_when_embeds_on(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=True)
+        cog = SocialEmbeds(bot=MagicMock())
+        cog.feature_store = store
+        cog._send_pixiv = AsyncMock(return_value=False)
+        cog._send_x = AsyncMock(return_value=False)
+        cog._send_fixed_links = AsyncMock(return_value=False)
+        cog._suppress_original = AsyncMock()
+
+        class _Typing:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        message = MagicMock()
+        message.author.bot = False
+        message.webhook_id = None
+        message.content = "https://x.com/user/status/1"
+        message.guild = MagicMock()
+        message.guild.id = 44
+        message.channel.typing = MagicMock(return_value=_Typing())
+
+        link = MagicMock()
+        link.platform = "X / Twitter"
+        link.fixed = "https://fxtwitter.com/user/status/1"
+
+        with patch(
+            "features.social_embeds.social_links_from_text",
+            return_value=[link],
+        ):
+            await cog.on_message(message)
+
+        store.is_enabled.assert_awaited_once_with(44, MEDIA_EMBEDS_CATEGORY)
+        cog._send_x.assert_awaited_once()
 
 
 if __name__ == "__main__":

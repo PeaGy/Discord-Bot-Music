@@ -23,6 +23,11 @@ import discord
 import yt_dlp
 from discord import app_commands
 from discord.ext import commands
+from guild_feature_toggles import (
+    MEDIA_CATEGORY,
+    MEDIA_DOWNLOAD_DISABLED_MESSAGE,
+    GuildFeatureToggleStore,
+)
 from music.urls import canonical_youtube_url
 from ytdlp_support import youtube_ydl_options
 
@@ -1858,6 +1863,13 @@ class MediaDownloadView(discord.ui.View):
         interaction: discord.Interaction,
         selected_item: MediaItem | None = None,
     ) -> None:
+        guild_id = interaction.guild_id
+        if isinstance(guild_id, int):
+            if not await self.cog.feature_store.is_enabled(guild_id, MEDIA_CATEGORY):
+                return await interaction.response.send_message(
+                    MEDIA_DOWNLOAD_DISABLED_MESSAGE, ephemeral=True
+                )
+
         user_id = interaction.user.id
         if user_id in self.cog.active_users:
             return await interaction.response.send_message(
@@ -2063,6 +2075,22 @@ class MediaDownloader(commands.Cog):
         self.download_semaphore = asyncio.Semaphore(MAX_PARALLEL_DOWNLOADS)
         self.probe_semaphore = asyncio.Semaphore(MAX_PARALLEL_PROBES)
         self.active_users: set[int] = set()
+        self.feature_store = GuildFeatureToggleStore()
+
+    async def cog_load(self) -> None:
+        await self.feature_store.init()
+
+    async def _download_allowed(self, interaction: discord.Interaction) -> bool:
+        """Deny guild /download when media is off; DMs stay available."""
+        guild_id = interaction.guild_id
+        if not isinstance(guild_id, int):
+            return True
+        if await self.feature_store.is_enabled(guild_id, MEDIA_CATEGORY):
+            return True
+        await interaction.response.send_message(
+            MEDIA_DOWNLOAD_DISABLED_MESSAGE, ephemeral=True
+        )
+        return False
 
     @app_commands.command(
         name="download",
@@ -2078,6 +2106,8 @@ class MediaDownloader(commands.Cog):
         link: str,
         format: Literal["auto", "mp3", "mp4"] = "auto",
     ) -> None:
+        if not await self._download_allowed(interaction):
+            return
         url = _clean_url(link)
         platform = _platform_from_url(url)
         if not platform:

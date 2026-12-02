@@ -22,6 +22,8 @@ import aiohttp
 import discord
 from discord.ext import commands
 
+from guild_feature_toggles import MEDIA_EMBEDS_CATEGORY, GuildFeatureToggleStore
+
 
 logger = logging.getLogger(__name__)
 
@@ -408,10 +410,12 @@ class SocialEmbeds(commands.Cog):
         self.bot = bot
         self.session: aiohttp.ClientSession | None = None
         self.ugoira_semaphore = asyncio.Semaphore(1)
+        self.feature_store = GuildFeatureToggleStore()
         cookie = os.getenv("PIXIV_PHPSESSID", "").strip()
         self.pixiv_cookie = cookie.removeprefix("PHPSESSID=").strip()
 
     async def cog_load(self) -> None:
+        await self.feature_store.init()
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=20),
             headers={"User-Agent": "Mozilla/5.0 (Peto Discord Bot social embed)"},
@@ -825,6 +829,12 @@ class SocialEmbeds(commands.Cog):
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or message.webhook_id is not None or not message.content:
             return
+        # Guild-only gate: missing row / DM = ON. Silent skip when off (no spam).
+        if message.guild is not None:
+            if not await self.feature_store.is_enabled(
+                int(message.guild.id), MEDIA_EMBEDS_CATEGORY
+            ):
+                return
         items = social_links_from_text(message.content)
         if not items:
             return
