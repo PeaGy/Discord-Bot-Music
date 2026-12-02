@@ -126,7 +126,7 @@ class ArtSettingsPanelTests(unittest.IsolatedAsyncioTestCase):
         cog.feature_store = self.store
         self.assertEqual(
             {command.name for command in cog.settings.commands},
-            {"notifications", "ai", "art", "media"},
+            {"notifications", "ai", "art", "media", "features"},
         )
         toggle = GuildFeatureToggle(
             guild_id=1,

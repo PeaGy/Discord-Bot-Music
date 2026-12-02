@@ -194,6 +194,8 @@ HELP_CATEGORIES: dict[str, tuple[str, str]] = {
             "hỗ trợ NIKKE, Blue Archive, Trickcal, Chaos Zero Nightmare, Limbus "
             "Company và Brown Dust 2. Riêng Limbus chỉ nhắc Mirror Dungeon reset "
             "vào Thứ Năm hằng tuần.\n"
+            "`/settings features` — Tổng quan bật/tắt Chat AI, Media, Art, "
+            "Games, Notifications và Economy (Manage Server; tin riêng).\n"
             "`/settings notifications` — Quản trị viên chọn kênh, role và "
             "bật/tắt thông báo riêng cho server (cần Manage Server).\n\n"
             "`/settings ai [capability]` — Bật/tắt **Chat AI**, chọn kênh/role, "
