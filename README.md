@@ -30,6 +30,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 ### 🤖Trợ lý AI
 
 - Server mới mời Peto mặc định **tắt Chat AI**; quản trị viên bật bằng `/settings ai`. Server đã có bot giữ nguyên cấu hình cũ. Lệnh Danbooru `/art*` dùng công tắc riêng `/settings art`.
+- `/settings features` — bảng tổng quan (Manage Server) xem trạng thái Chat AI / Media / Art / Games / Notifications / Economy và mở bảng chi tiết khi có. Nhạc không có công tắc tắt.
 - Khi Chat AI đang bật: nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
 - Hỗ trợ tìm thông tin trên web, đọc link, ảnh và video ngắn tối đa 2 phút; tạo/sửa ảnh khi được yêu cầu.
 - Study Mode hỗ trợ giải bài tập với các nút **Gợi ý**, **Chép đề**, **Xuất PNG**. Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
@@ -295,6 +296,7 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 
 | Lệnh | Chức năng |
 | --- | --- |
+| `/settings features` | Tổng quan trạng thái Chat AI, Media, Art, Games, Notifications và Economy; mở bảng chi tiết khi có. Manage Server; ephemeral. Không có công tắc tắt nhạc. |
 | `/settings notifications <feature> [target]` | Chọn kênh, role và bật/tắt thông báo reset, gift code hoặc Project Moon. |
 | `/settings ai [capability]` | Bật/tắt Chat AI, chọn kênh/role, chế độ trò chuyện, các khả năng và giới hạn chống spam. Server mới mời mặc định tắt Chat AI. |
 | `/settings art` | Bật/tắt lệnh Danbooru `/art*` trên server. Mặc định bật trên server mới; không phụ thuộc Chat AI. |

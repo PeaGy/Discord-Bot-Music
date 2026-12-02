@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from economy_store import EconomyStore
 from features.coupon_codes import GAMES as COUPON_GAMES
 from features.daily_reset import BASE_GAMES
 from guild_ai_settings import (
@@ -61,6 +62,38 @@ AI_ROLE_LABELS = {
     "video": "Video",
     "music": "Điều khiển nhạc",
 }
+
+# Hub categories for /settings features. Music has no kill-switch row.
+HUB_CATEGORY_ORDER = (
+    "chat_ai",
+    "media",
+    "art",
+    "games",
+    "notifications",
+    "economy",
+)
+HUB_CATEGORY_LABELS = {
+    "chat_ai": "Chat AI",
+    "media": "Media",
+    "art": "Art",
+    "games": "Games",
+    "notifications": "Notifications",
+    "economy": "Economy",
+}
+
+
+def _status_dot(enabled: bool) -> str:
+    return "🟢 Đang bật" if enabled else "🔴 Đang tắt"
+
+
+def _iter_notification_targets() -> list[tuple[str, str, str]]:
+    """Return (feature, target, label) rows for every notification destination."""
+    rows: list[tuple[str, str, str]] = []
+    for feature, targets in TARGET_LABELS.items():
+        feature_label = FEATURE_LABELS[feature]
+        for target, target_label in targets.items():
+            rows.append((feature, target, f"{feature_label}: {target_label}"))
+    return rows
 
 
 def can_manage_guild(interaction: discord.Interaction) -> bool:
@@ -798,6 +831,312 @@ class MediaSettingsView(discord.ui.View):
         await self.replace(interaction)
 
 
+class FeaturesHubSelect(discord.ui.Select):
+    """Pick a category to open its specialized panel or a Phase-2 stub."""
+
+    def __init__(self, panel: "FeaturesHubView"):
+        self.panel = panel
+        options = [
+            discord.SelectOption(
+                label=HUB_CATEGORY_LABELS[key],
+                value=key,
+                description={
+                    "chat_ai": "Mở /settings ai",
+                    "media": "Mở /settings media",
+                    "art": "Mở /settings art",
+                    "games": "Chưa có bảng riêng (stub)",
+                    "notifications": "Chọn đích thông báo",
+                    "economy": "Xem trạng thái /economy",
+                }[key],
+            )
+            for key in HUB_CATEGORY_ORDER
+        ]
+        super().__init__(
+            placeholder="Mở chi tiết một nhóm tính năng",
+            options=options,
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await self.panel.open_category(interaction, self.values[0])
+
+
+class FeaturesHubView(discord.ui.View):
+    """Ephemeral Manage Server dashboard for guild feature categories."""
+
+    def __init__(
+        self,
+        cog: "Settings",
+        guild_id: int,
+        user_id: int,
+        *,
+        status_lines: list[str],
+        accent_on: bool,
+    ):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.guild_id = int(guild_id)
+        self.user_id = int(user_id)
+        self.status_lines = list(status_lines)
+        self.accent_on = bool(accent_on)
+        self.add_item(FeaturesHubSelect(self))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Hãy mở bảng `/settings features` của riêng bạn.",
+                ephemeral=True,
+            )
+            return False
+        if interaction.guild_id != self.guild_id or not (
+            can_manage_guild(interaction) or await self.cog.bot.is_owner(interaction.user)
+        ):
+            await interaction.response.send_message(
+                "❌ Bạn cần quyền **Manage Server** để thay đổi cấu hình này.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def build_embed(self) -> discord.Embed:
+        embed = discord.Embed(
+            title="🧩 Tổng quan tính năng Peto",
+            description=(
+                "\n".join(self.status_lines)
+                + "\n\n"
+                "Chọn một nhóm bên dưới để mở bảng chi tiết "
+                "(khi đã có) hoặc xem hướng dẫn tạm.\n"
+                "Nhạc luôn sẵn sàng — **không** có công tắc tắt nhạc."
+            ),
+            color=0x57F287 if self.accent_on else 0x5865F2,
+        )
+        embed.set_footer(
+            text="Chỉ Manage Server / chủ bot. Tin nhắn riêng tư (ephemeral)."
+        )
+        return embed
+
+    async def open_category(
+        self, interaction: discord.Interaction, category: str
+    ) -> None:
+        if category == "chat_ai":
+            view = await self.cog.create_ai_view(self.guild_id, self.user_id, "chat")
+            return await interaction.response.edit_message(
+                embed=await view.build_embed(), view=view
+            )
+        if category == "art":
+            view = await self.cog.create_art_view(self.guild_id, self.user_id)
+            return await interaction.response.edit_message(
+                embed=await view.build_embed(), view=view
+            )
+        if category == "media":
+            view = await self.cog.create_media_view(self.guild_id, self.user_id)
+            return await interaction.response.edit_message(
+                embed=await view.build_embed(), view=view
+            )
+        if category == "games":
+            stub = await self.cog.create_feature_stub_view(
+                self.guild_id,
+                self.user_id,
+                title="🎮 Games",
+                body=(
+                    "🟢 Nhóm game (gacha / identity / ego / limbusasset) "
+                    "hiện **chưa có công tắc tắt theo server**.\n"
+                    "Economy (Peto Points) dùng `/economy enable|disable` "
+                    "riêng — xem mục Economy trên bảng tổng quan.\n"
+                    "Mô phỏng gacha miễn phí khi Economy tắt."
+                ),
+            )
+            return await interaction.response.edit_message(
+                embed=stub.build_embed(), view=stub
+            )
+        if category == "notifications":
+            view = NotificationPickerView(self.cog, self.guild_id, self.user_id)
+            return await interaction.response.edit_message(
+                embed=await view.build_embed(), view=view
+            )
+        if category == "economy":
+            body = await self.cog.describe_economy_status(self.guild_id)
+            stub = await self.cog.create_feature_stub_view(
+                self.guild_id,
+                self.user_id,
+                title="💰 Economy (Peto Points)",
+                body=(
+                    f"{body}\n\n"
+                    "Bật/tắt và chỉnh nguồn điểm bằng "
+                    "`/economy status`, `/economy enable`, `/economy disable`, "
+                    "`/economy earning`."
+                ),
+            )
+            return await interaction.response.edit_message(
+                embed=stub.build_embed(), view=stub
+            )
+        await interaction.response.send_message(
+            "❌ Nhóm tính năng không hợp lệ.", ephemeral=True
+        )
+
+    @discord.ui.button(
+        label="Làm mới",
+        emoji="🔄",
+        style=discord.ButtonStyle.secondary,
+        row=1,
+    )
+    async def refresh(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        view = await self.cog.create_features_view(self.guild_id, self.user_id)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+
+
+class FeatureStubView(discord.ui.View):
+    """Read-only detail card for categories without a dedicated panel yet."""
+
+    def __init__(
+        self,
+        cog: "Settings",
+        guild_id: int,
+        user_id: int,
+        *,
+        title: str,
+        body: str,
+        color: int = 0x5865F2,
+    ):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.guild_id = int(guild_id)
+        self.user_id = int(user_id)
+        self.title = title
+        self.body = body
+        self.color = color
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Hãy mở bảng `/settings features` của riêng bạn.",
+                ephemeral=True,
+            )
+            return False
+        if interaction.guild_id != self.guild_id or not (
+            can_manage_guild(interaction) or await self.cog.bot.is_owner(interaction.user)
+        ):
+            await interaction.response.send_message(
+                "❌ Bạn cần quyền **Manage Server** để xem cấu hình này.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def build_embed(self) -> discord.Embed:
+        embed = discord.Embed(
+            title=self.title,
+            description=self.body,
+            color=self.color,
+        )
+        embed.set_footer(text="Quay lại tổng quan để mở nhóm khác.")
+        return embed
+
+    @discord.ui.button(
+        label="← Tổng quan",
+        style=discord.ButtonStyle.secondary,
+        row=0,
+    )
+    async def back_to_hub(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        view = await self.cog.create_features_view(self.guild_id, self.user_id)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+
+
+class NotificationTargetSelect(discord.ui.Select):
+    def __init__(self, panel: "NotificationPickerView"):
+        self.panel = panel
+        options = [
+            discord.SelectOption(
+                label=label[:100],
+                value=f"{feature}:{target}",
+                description=f"/settings notifications · {feature}"[:100],
+            )
+            for feature, target, label in _iter_notification_targets()[:25]
+        ]
+        super().__init__(
+            placeholder="Chọn đích thông báo để cấu hình",
+            options=options,
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        feature, target = self.values[0].split(":", 1)
+        view = NotificationSettingsView(
+            self.panel.cog,
+            self.panel.guild_id,
+            self.panel.user_id,
+            feature,
+            target,
+        )
+        await interaction.response.edit_message(
+            embed=await view.build_embed(), view=view
+        )
+
+
+class NotificationPickerView(discord.ui.View):
+    """Bridge from the features hub into an existing notification panel."""
+
+    def __init__(self, cog: "Settings", guild_id: int, user_id: int):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.guild_id = int(guild_id)
+        self.user_id = int(user_id)
+        self.add_item(NotificationTargetSelect(self))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Hãy mở bảng `/settings features` của riêng bạn.",
+                ephemeral=True,
+            )
+            return False
+        if interaction.guild_id != self.guild_id or not (
+            can_manage_guild(interaction) or await self.cog.bot.is_owner(interaction.user)
+        ):
+            await interaction.response.send_message(
+                "❌ Bạn cần quyền **Manage Server** để thay đổi cấu hình này.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def build_embed(self) -> discord.Embed:
+        summary = await self.cog.describe_notifications_status(self.guild_id)
+        embed = discord.Embed(
+            title="🔔 Thông báo server",
+            description=(
+                f"{summary}\n\n"
+                "Chọn một đích bên dưới để mở bảng "
+                "`/settings notifications` tương ứng."
+            ),
+            color=0x5865F2,
+        )
+        embed.set_footer(text="Quay lại tổng quan bất cứ lúc nào.")
+        return embed
+
+    @discord.ui.button(
+        label="← Tổng quan",
+        style=discord.ButtonStyle.secondary,
+        row=1,
+    )
+    async def back_to_hub(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        view = await self.cog.create_features_view(self.guild_id, self.user_id)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+
+
 class Settings(commands.Cog):
     settings = app_commands.Group(
         name="settings",
@@ -810,6 +1149,7 @@ class Settings(commands.Cog):
         self.store = GuildSettingsStore()
         self.ai_store = GuildAISettingsStore()
         self.feature_store = GuildFeatureToggleStore()
+        self.economy_store = EconomyStore()
         self._ai_guilds_seeded = False
         self._art_guilds_seeded = False
         self._media_guilds_seeded = False
@@ -818,6 +1158,7 @@ class Settings(commands.Cog):
         await self.store.init()
         await self.ai_store.init()
         await self.feature_store.init()
+        await self.economy_store.init()
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
@@ -951,6 +1292,110 @@ class Settings(commands.Cog):
         )
         return MediaSettingsView(
             self, guild_id, user_id, download_toggle, embeds_toggle
+        )
+
+    async def create_feature_stub_view(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        title: str,
+        body: str,
+        color: int = 0x5865F2,
+    ) -> FeatureStubView:
+        return FeatureStubView(
+            self, guild_id, user_id, title=title, body=body, color=color
+        )
+
+    async def describe_chat_ai_status(self, guild_id: int) -> tuple[str, bool]:
+        policy = await self.ai_store.get(guild_id)
+        if policy is None:
+            return "⚫ Chưa cấu hình (mở Chi tiết để khởi tạo)", False
+        if policy.response_mode == "off":
+            return "🔴 Đang tắt", False
+        if policy.response_mode == "channels":
+            return "🟢 Đang bật — chat tự nhiên trong kênh đã chọn", True
+        return "🟢 Đang bật — chỉ mention/reply", True
+
+    async def describe_media_status(self, guild_id: int) -> str:
+        download_on = await self.feature_store.is_enabled(guild_id, MEDIA_CATEGORY)
+        embeds_on = await self.feature_store.is_enabled(
+            guild_id, MEDIA_EMBEDS_CATEGORY
+        )
+        if download_on and embeds_on:
+            summary = "🟢 Cả hai đang bật"
+        elif not download_on and not embeds_on:
+            summary = "🔴 Cả hai đang tắt"
+        else:
+            summary = "🟡 Một phần đang tắt"
+        return (
+            f"{summary}\n"
+            f"**`/download`:** {_status_dot(download_on)}\n"
+            f"**Social embed** (Pixiv / X·Twitter / IG): {_status_dot(embeds_on)}"
+        )
+
+    async def describe_art_status(self, guild_id: int) -> str:
+        enabled = await self.feature_store.is_enabled(guild_id, ART_CATEGORY)
+        return _status_dot(enabled)
+
+    async def describe_notifications_status(self, guild_id: int) -> str:
+        rows = _iter_notification_targets()
+        enabled = 0
+        for feature, target, _label in rows:
+            setting = await self.store.get(guild_id, feature, target)
+            if setting and setting.enabled and setting.channel_id:
+                enabled += 1
+        total = len(rows)
+        if enabled == 0:
+            return f"⚫ {enabled}/{total} đích đang bật"
+        return f"🟢 {enabled}/{total} đích đang bật"
+
+    async def describe_economy_status(self, guild_id: int) -> str:
+        setting = await self.economy_store.get_settings(guild_id)
+        master = _status_dot(setting.enabled)
+        return (
+            f"**Peto Points:** {master}\n"
+            f"• Điểm chat: {_status_dot(setting.chat_enabled)}\n"
+            f"• Điểm voice: {_status_dot(setting.voice_enabled)}"
+        )
+
+    async def create_features_view(
+        self, guild_id: int, user_id: int
+    ) -> FeaturesHubView:
+        chat_line, chat_on = await self.describe_chat_ai_status(guild_id)
+        media_summary = (await self.describe_media_status(guild_id)).split("\n", 1)[0]
+        art_line = await self.describe_art_status(guild_id)
+        notif_line = await self.describe_notifications_status(guild_id)
+        economy = await self.economy_store.get_settings(guild_id)
+        economy_line = _status_dot(economy.enabled)
+        status_lines = [
+            f"**Chat AI:** {chat_line}",
+            f"**Media:** {media_summary}",
+            f"**Art (Danbooru `/art*`):** {art_line}",
+            "**Games:** 🟢 Mặc định bật (chưa có bảng tắt riêng)",
+            f"**Notifications:** {notif_line}",
+            f"**Economy:** {economy_line}",
+        ]
+        return FeaturesHubView(
+            self,
+            guild_id,
+            user_id,
+            status_lines=status_lines,
+            accent_on=chat_on or bool(economy.enabled),
+        )
+
+    @settings.command(
+        name="features",
+        description="Xem tổng quan bật/tắt tính năng của server",
+    )
+    async def features(self, interaction: discord.Interaction) -> None:
+        if not await self._allowed(interaction):
+            return
+        view = await self.create_features_view(
+            int(interaction.guild_id), interaction.user.id
+        )
+        await interaction.response.send_message(
+            embed=view.build_embed(), view=view, ephemeral=True
         )
 
     @settings.command(
