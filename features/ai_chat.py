@@ -3710,7 +3710,10 @@ class GrokChat(commands.Cog):
             guild_key = int(interaction.guild_id)
             policy = await self.ai_settings.ensure(guild_key)
             if policy.response_mode == "off":
-                return "❌ Chat AI đang bị tắt trong server này."
+                return (
+                    "❌ **Chat AI** đang tắt trong server này. "
+                    "Quản trị viên bật lại bằng `/settings ai`."
+                )
             channels = await self.ai_settings.list_channels(guild_key)
             if not self._channel_is_allowed(interaction.channel, channels):
                 return "❌ Kênh này không nằm trong danh sách kênh AI của server."
@@ -3967,7 +3970,12 @@ class GrokChat(commands.Cog):
         else:
             guild_key = int(interaction.guild_id)
             policy = await self.ai_settings.ensure(guild_key)
-            if not policy.study_enabled or policy.response_mode == "off":
+            if policy.response_mode == "off":
+                return (
+                    "❌ **Chat AI** đang tắt trong server này. "
+                    "Quản trị viên bật lại bằng `/settings ai`."
+                )
+            if not policy.study_enabled:
                 return "❌ Study Mode đang bị tắt trong server này."
             channels = await self.ai_settings.list_channels(guild_key)
             if not self._channel_is_allowed(interaction.channel, channels):
@@ -4097,11 +4105,17 @@ class GrokChat(commands.Cog):
     async def _reply_ai_disabled(
         self, message: discord.Message, feature: str
     ) -> None:
-        await message.reply(
-            f"❌ **{feature}** đang bị tắt hoặc role của bạn chưa được phép dùng "
-            "trong server này.",
-            mention_author=False,
-        )
+        if feature == "Chat AI":
+            text = (
+                "❌ **Chat AI** đang tắt trong server này. "
+                "Quản trị viên bật lại bằng `/settings ai`."
+            )
+        else:
+            text = (
+                f"❌ **{feature}** đang bị tắt hoặc role của bạn chưa được phép dùng "
+                "trong server này."
+            )
+        await message.reply(text, mention_author=False)
 
     # ==========================================
     # EVENT: on_message

@@ -255,25 +255,25 @@ class AIResponseModeSelect(discord.ui.Select):
         self.panel = panel
         options = [
             discord.SelectOption(
-                label="Chỉ mention hoặc reply",
+                label="Bật Chat AI (chỉ mention/reply)",
                 value="mention",
-                description="An toàn cho mọi kênh; đây là cách Peto đang hoạt động.",
+                description="Trả lời khi được mention hoặc reply tin của bot.",
                 default=policy.response_mode == "mention",
             ),
             discord.SelectOption(
-                label="Trò chuyện tự nhiên trong kênh đã chọn",
+                label="Chat AI tự nhiên trong kênh đã chọn",
                 value="channels",
                 description="Không cần mention trong danh sách kênh AI.",
                 default=policy.response_mode == "channels",
             ),
             discord.SelectOption(
-                label="Tắt AI trong server",
+                label="Tắt Chat AI",
                 value="off",
                 description="DM và server khác không bị ảnh hưởng.",
                 default=policy.response_mode == "off",
             ),
         ]
-        super().__init__(placeholder="Chế độ phản hồi", options=options, row=0)
+        super().__init__(placeholder="Chat AI — chế độ phản hồi", options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction) -> None:
         await self.panel.store.update(
@@ -440,10 +440,11 @@ class AISettingsView(discord.ui.View):
         return True
 
     async def build_embed(self) -> discord.Embed:
+        chat_ai_on = self.policy.response_mode != "off"
         mode_labels = {
-            "mention": "Chỉ mention/reply",
-            "channels": "Chat tự nhiên trong kênh đã chọn",
-            "off": "Đã tắt trong server",
+            "mention": "🟢 Đang bật — chỉ mention/reply",
+            "channels": "🟢 Đang bật — chat tự nhiên trong kênh đã chọn",
+            "off": "🔴 Đang tắt",
         }
         channel_text = (
             ", ".join(f"<#{channel_id}>" for channel_id in sorted(self.channels))
@@ -466,9 +467,9 @@ class AISettingsView(discord.ui.View):
             if not self.policy.capability_enabled(name)
         ]
         embed = discord.Embed(
-            title="🤖 Cấu hình AI của Peto",
+            title="🤖 Cấu hình Chat AI của Peto",
             description=(
-                f"**Phản hồi:** {mode_labels[self.policy.response_mode]}\n"
+                f"**Chat AI:** {mode_labels[self.policy.response_mode]}\n"
                 f"**Kênh AI:** {channel_text}\n"
                 f"**Role cho {AI_ROLE_LABELS[self.role_capability]}:** {role_text}\n\n"
                 f"**Đang bật:** {', '.join(enabled) or 'Không có'}\n"
@@ -476,9 +477,11 @@ class AISettingsView(discord.ui.View):
                 f"**Chống spam:** {self.policy.cooldown_seconds}s/người · "
                 f"{self.policy.heavy_cooldown_seconds}s/tác vụ nặng · "
                 f"{self.policy.max_concurrent} câu cùng lúc/server · "
-                f"video tối đa {self.policy.max_video_seconds}s"
+                f"video tối đa {self.policy.max_video_seconds}s\n\n"
+                "Server mới mời Peto mặc định **tắt Chat AI**. "
+                "Lệnh `/art*` (Danbooru) và nhạc không phụ thuộc công tắc này."
             ),
-            color=0x57F287 if self.policy.response_mode != "off" else 0xED4245,
+            color=0x57F287 if chat_ai_on else 0xED4245,
         )
         embed.set_footer(
             text="Chọn capability của role ngay trong tham số lệnh /settings ai."
@@ -490,6 +493,36 @@ class AISettingsView(discord.ui.View):
             self.guild_id, self.user_id, self.role_capability
         )
         await interaction.response.edit_message(embed=await view.build_embed(), view=view)
+
+    @discord.ui.button(
+        label="Bật Chat AI",
+        emoji="🟢",
+        style=discord.ButtonStyle.success,
+        row=4,
+    )
+    async def enable_chat_ai(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.update(
+            self.guild_id, interaction.user.id, response_mode="mention"
+        )
+        await self.replace(interaction)
+
+    @discord.ui.button(
+        label="Tắt Chat AI",
+        emoji="🔴",
+        style=discord.ButtonStyle.danger,
+        row=4,
+    )
+    async def disable_chat_ai(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.update(
+            self.guild_id, interaction.user.id, response_mode="off"
+        )
+        await self.replace(interaction)
 
     @discord.ui.button(label="Giới hạn", emoji="⏱️", style=discord.ButtonStyle.primary, row=4)
     async def limits(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -628,7 +661,7 @@ class Settings(commands.Cog):
 
     @settings.command(
         name="ai",
-        description="Cấu hình quyền, khả năng và chống spam của Peto AI",
+        description="Bật/tắt Chat AI, chọn kênh/role, khả năng và chống spam",
     )
     @app_commands.describe(
         capability="Nhóm tính năng cần chọn role được phép sử dụng",
