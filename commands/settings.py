@@ -18,6 +18,11 @@ from guild_ai_settings import (
     GuildAIPolicy,
     GuildAISettingsStore,
 )
+from guild_feature_toggles import (
+    ART_CATEGORY,
+    GuildFeatureToggle,
+    GuildFeatureToggleStore,
+)
 from guild_settings import GuildNotification, GuildSettingsStore
 
 
@@ -479,7 +484,8 @@ class AISettingsView(discord.ui.View):
                 f"{self.policy.max_concurrent} câu cùng lúc/server · "
                 f"video tối đa {self.policy.max_video_seconds}s\n\n"
                 "Server mới mời Peto mặc định **tắt Chat AI**. "
-                "Lệnh `/art*` (Danbooru) và nhạc không phụ thuộc công tắc này."
+                "Lệnh `/art*` (Danbooru) dùng công tắc riêng `/settings art`; "
+                "nhạc luôn sẵn sàng."
             ),
             color=0x57F287 if chat_ai_on else 0xED4245,
         )
@@ -541,6 +547,108 @@ class AISettingsView(discord.ui.View):
         await self.store.set_roles(self.guild_id, self.role_capability, [])
         await self.replace(interaction)
 
+
+class ArtSettingsView(discord.ui.View):
+    """Guild toggle for Danbooru slash (`/art*`); independent from Chat AI."""
+
+    def __init__(
+        self,
+        cog: "Settings",
+        guild_id: int,
+        user_id: int,
+        toggle: GuildFeatureToggle,
+    ):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.store = cog.feature_store
+        self.guild_id = int(guild_id)
+        self.user_id = int(user_id)
+        self.toggle = toggle
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        enabled = bool(self.toggle.enabled)
+        self.enable_art.disabled = enabled
+        self.disable_art.disabled = not enabled
+        self.enable_art.style = (
+            discord.ButtonStyle.secondary if enabled else discord.ButtonStyle.success
+        )
+        self.disable_art.style = (
+            discord.ButtonStyle.danger if enabled else discord.ButtonStyle.secondary
+        )
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Hãy mở bảng `/settings art` của riêng bạn.", ephemeral=True
+            )
+            return False
+        if interaction.guild_id != self.guild_id or not (
+            can_manage_guild(interaction) or await self.cog.bot.is_owner(interaction.user)
+        ):
+            await interaction.response.send_message(
+                "❌ Bạn cần quyền **Manage Server** để thay đổi cấu hình này.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def build_embed(self) -> discord.Embed:
+        enabled = bool(self.toggle.enabled)
+        status = "🟢 Đang bật" if enabled else "🔴 Đang tắt"
+        embed = discord.Embed(
+            title="🎨 Cấu hình Danbooru (Art)",
+            description=(
+                f"**Danbooru `/art*`:** {status}\n\n"
+                "Gồm `/art`, `/wallpaper`, `/artinfo`, `/artecchi`, `/artnsfw`.\n"
+                "Công tắc này **không** tắt Chat AI hay tìm ảnh Danbooru "
+                "trong hội thoại AI (xem `/settings ai`).\n"
+                "Nhạc và `/download` không bị ảnh hưởng.\n\n"
+                "Server mới mời Peto mặc định **bật** Danbooru. "
+                "Server đã có bot giữ nguyên hành vi cũ cho đến khi bạn đổi ở đây."
+            ),
+            color=0x57F287 if enabled else 0xED4245,
+        )
+        embed.set_footer(
+            text="Chỉ người có quyền Manage Server hoặc chủ bot mới thay đổi được."
+        )
+        return embed
+
+    async def replace(self, interaction: discord.Interaction) -> None:
+        view = await self.cog.create_art_view(self.guild_id, self.user_id)
+        await interaction.response.edit_message(embed=await view.build_embed(), view=view)
+
+    @discord.ui.button(
+        label="Bật Danbooru",
+        emoji="🟢",
+        style=discord.ButtonStyle.success,
+        row=0,
+    )
+    async def enable_art(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.set_enabled(
+            self.guild_id, ART_CATEGORY, True, interaction.user.id
+        )
+        await self.replace(interaction)
+
+    @discord.ui.button(
+        label="Tắt Danbooru",
+        emoji="🔴",
+        style=discord.ButtonStyle.danger,
+        row=0,
+    )
+    async def disable_art(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        del button
+        await self.store.set_enabled(
+            self.guild_id, ART_CATEGORY, False, interaction.user.id
+        )
+        await self.replace(interaction)
+
+
 class Settings(commands.Cog):
     settings = app_commands.Group(
         name="settings",
@@ -552,23 +660,33 @@ class Settings(commands.Cog):
         self.bot = bot
         self.store = GuildSettingsStore()
         self.ai_store = GuildAISettingsStore()
+        self.feature_store = GuildFeatureToggleStore()
         self._ai_guilds_seeded = False
+        self._art_guilds_seeded = False
 
     async def cog_load(self) -> None:
         await self.store.init()
         await self.ai_store.init()
+        await self.feature_store.init()
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
-        if self._ai_guilds_seeded:
-            return
-        await self.ai_store.seed_existing_guilds([int(guild.id) for guild in self.bot.guilds])
-        self._ai_guilds_seeded = True
+        guild_ids = [int(guild.id) for guild in self.bot.guilds]
+        if not self._ai_guilds_seeded:
+            await self.ai_store.seed_existing_guilds(guild_ids)
+            self._ai_guilds_seeded = True
+        if not self._art_guilds_seeded:
+            await self.feature_store.seed_existing_guilds(guild_ids, ART_CATEGORY)
+            self._art_guilds_seeded = True
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild) -> None:
         if self._ai_guilds_seeded:
             await self.ai_store.ensure(int(guild.id), legacy=False)
+        if self._art_guilds_seeded:
+            await self.feature_store.ensure(
+                int(guild.id), ART_CATEGORY, legacy=False
+            )
 
     async def _allowed(self, interaction: discord.Interaction) -> bool:
         if interaction.guild_id and (
@@ -659,6 +777,10 @@ class Settings(commands.Cog):
             roles,
         )
 
+    async def create_art_view(self, guild_id: int, user_id: int) -> ArtSettingsView:
+        toggle = await self.feature_store.ensure(guild_id, ART_CATEGORY)
+        return ArtSettingsView(self, guild_id, user_id, toggle)
+
     @settings.command(
         name="ai",
         description="Bật/tắt Chat AI, chọn kênh/role, khả năng và chống spam",
@@ -682,6 +804,20 @@ class Settings(commands.Cog):
         role_capability = capability.value if capability else "chat"
         view = await self.create_ai_view(
             int(interaction.guild_id), interaction.user.id, role_capability
+        )
+        await interaction.response.send_message(
+            embed=await view.build_embed(), view=view, ephemeral=True
+        )
+
+    @settings.command(
+        name="art",
+        description="Bật/tắt lệnh Danbooru /art* trên server này",
+    )
+    async def art(self, interaction: discord.Interaction) -> None:
+        if not await self._allowed(interaction):
+            return
+        view = await self.create_art_view(
+            int(interaction.guild_id), interaction.user.id
         )
         await interaction.response.send_message(
             embed=await view.build_embed(), view=view, ephemeral=True

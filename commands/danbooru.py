@@ -3,6 +3,11 @@ from discord import app_commands
 from discord.ext import commands
 
 import danbooru_client
+from guild_feature_toggles import (
+    ART_CATEGORY,
+    ART_DISABLED_MESSAGE,
+    GuildFeatureToggleStore,
+)
 
 
 def build_embed(post: dict, show_full_tags: bool = False) -> discord.Embed:
@@ -48,22 +53,39 @@ def build_embed(post: dict, show_full_tags: bool = False) -> discord.Embed:
 class RerollView(discord.ui.View):
     """Nút '🎲 Ảnh khác' - tìm lại 1 ảnh khác cùng bộ tags, không cần gõ lại lệnh."""
 
-    def __init__(self, tags: str, rating_tier: str = "safe", timeout: float = 180):
+    def __init__(
+        self,
+        tags: str,
+        rating_tier: str = "safe",
+        timeout: float = 180,
+        *,
+        feature_store: GuildFeatureToggleStore | None = None,
+    ):
         super().__init__(timeout=timeout)
         self.tags = tags
         self.rating_tier = rating_tier
+        self.feature_store = feature_store or GuildFeatureToggleStore()
 
     @discord.ui.button(label="Ảnh khác", emoji="🎲", style=discord.ButtonStyle.secondary)
     async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
+        del button
+        if interaction.guild_id is not None:
+            if not await self.feature_store.is_enabled(
+                int(interaction.guild_id), ART_CATEGORY
+            ):
+                return await interaction.response.send_message(
+                    ART_DISABLED_MESSAGE, ephemeral=True
+                )
+
         await interaction.response.defer()
-        
+
         # Gọi lại hàm search với đúng rating_tier mà lệnh ban đầu đã cấp
         posts = await danbooru_client.search_posts(self.tags, limit=1, rating_tier=self.rating_tier)
         if not posts:
             return await interaction.followup.send(
                 "❌ Không tìm thấy ảnh nào khớp.", ephemeral=True
             )
-            
+
         embed = build_embed(posts[0])
         await interaction.edit_original_response(embed=embed, view=self)
 
@@ -75,24 +97,52 @@ class Danbooru(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        self.feature_store = GuildFeatureToggleStore()
+
+    async def cog_load(self) -> None:
+        await self.feature_store.init()
+
+    async def _art_allowed(self, interaction: discord.Interaction) -> bool:
+        """Deny guild slash when category art is off; DMs stay available."""
+        if interaction.guild_id is None:
+            return True
+        if await self.feature_store.is_enabled(int(interaction.guild_id), ART_CATEGORY):
+            return True
+        await interaction.response.send_message(ART_DISABLED_MESSAGE, ephemeral=True)
+        return False
+
+    def _reroll_view(self, tags: str, rating_tier: str) -> RerollView:
+        return RerollView(
+            tags=tags,
+            rating_tier=rating_tier,
+            feature_store=self.feature_store,
+        )
 
     @app_commands.command(name="art", description="🎨 Tìm ảnh anime")
     @app_commands.describe(tags="Từ khoá tìm kiếm: tên_nhân_vật_(tên_tác_phẩm) or *tennhanvat*")
     async def art(self, interaction: discord.Interaction, tags: str = ""):
+        if not await self._art_allowed(interaction):
+            return
+
         await interaction.response.defer()
-        
+
         # Gọi mức 1: safe
         posts = await danbooru_client.search_posts(tags, limit=1, rating_tier="safe")
         if not posts:
             return await interaction.followup.send("❌ Không tìm thấy ảnh nào khớp.")
 
         embed = build_embed(posts[0])
-        await interaction.followup.send(embed=embed, view=RerollView(tags=tags, rating_tier="safe"))
+        await interaction.followup.send(
+            embed=embed, view=self._reroll_view(tags, "safe")
+        )
 
 
     @app_commands.command(name="artecchi", description="🥵 Tìm ảnh ecchi")
     @app_commands.describe(tags="Từ khoá tìm kiếm: tên_nhân_vật_(tên_tác_phẩm) or *tennhanvat*")
     async def artecchi(self, interaction: discord.Interaction, tags: str = ""):
+        if not await self._art_allowed(interaction):
+            return
+
         # Bắt buộc kiểm tra kênh chat phải bật chế độ NSFW
         if not interaction.channel.nsfw:
             return await interaction.response.send_message(
@@ -101,19 +151,24 @@ class Danbooru(commands.Cog):
             )
 
         await interaction.response.defer()
-        
+
         # Gọi mức 2: ecchi
         posts = await danbooru_client.search_posts(tags, limit=1, rating_tier="ecchi")
         if not posts:
             return await interaction.followup.send("❌ Không tìm thấy ảnh nào khớp.")
 
         embed = build_embed(posts[0])
-        await interaction.followup.send(embed=embed, view=RerollView(tags=tags, rating_tier="ecchi"))
+        await interaction.followup.send(
+            embed=embed, view=self._reroll_view(tags, "ecchi")
+        )
 
 
     @app_commands.command(name="artnsfw", description="🔞 Tìm ảnh 18+")
     @app_commands.describe(tags="Từ khoá tìm kiếm: tên_nhân_vật_(tên_tác_phẩm) or *tennhanvat*")
     async def artnsfw(self, interaction: discord.Interaction, tags: str = ""):
+        if not await self._art_allowed(interaction):
+            return
+
         # Bắt buộc kiểm tra kênh chat phải bật chế độ NSFW
         if not interaction.channel.nsfw:
             return await interaction.response.send_message(
@@ -122,15 +177,17 @@ class Danbooru(commands.Cog):
             )
 
         await interaction.response.defer()
-        
+
         # Gọi mức 3: explicit
         posts = await danbooru_client.search_posts(tags, limit=1, rating_tier="explicit")
-        
+
         if not posts:
             return await interaction.followup.send("❌ Không tìm thấy ảnh nào khớp.")
 
         embed = build_embed(posts[0])
-        await interaction.followup.send(embed=embed, view=RerollView(tags=tags, rating_tier="explicit"))
+        await interaction.followup.send(
+            embed=embed, view=self._reroll_view(tags, "explicit")
+        )
 
 
     @app_commands.command(
@@ -151,6 +208,9 @@ class Danbooru(commands.Cog):
         huong: app_commands.Choice[str] = None,
         tags: str = "",
     ):
+        if not await self._art_allowed(interaction):
+            return
+
         await interaction.response.defer()
 
         dim_filter = ""
@@ -160,7 +220,7 @@ class Danbooru(commands.Cog):
             dim_filter = "height:>=1920 ratio:<=0.7"
 
         full_tags = f"{tags} {dim_filter}".strip()
-        
+
         # Wallpaper mặc định luôn dùng mức an toàn (safe)
         posts = await danbooru_client.search_posts(full_tags, limit=1, rating_tier="safe")
         if not posts:
@@ -169,7 +229,9 @@ class Danbooru(commands.Cog):
             )
 
         embed = build_embed(posts[0])
-        await interaction.followup.send(embed=embed, view=RerollView(tags=full_tags, rating_tier="safe"))
+        await interaction.followup.send(
+            embed=embed, view=self._reroll_view(full_tags, "safe")
+        )
 
 
     @app_commands.command(
@@ -177,6 +239,9 @@ class Danbooru(commands.Cog):
     )
     @app_commands.describe(id="ID bài post trên Danbooru")
     async def artinfo(self, interaction: discord.Interaction, id: int):
+        if not await self._art_allowed(interaction):
+            return
+
         await interaction.response.defer()
         post = await danbooru_client.get_post_by_id(id)
 

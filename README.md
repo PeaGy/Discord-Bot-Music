@@ -27,7 +27,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 ### 🤖Trợ lý AI
 
-- Server mới mời Peto mặc định **tắt Chat AI**; quản trị viên bật bằng `/settings ai`. Server đã có bot giữ nguyên cấu hình cũ. Lệnh Danbooru `/art*` không phụ thuộc Chat AI.
+- Server mới mời Peto mặc định **tắt Chat AI**; quản trị viên bật bằng `/settings ai`. Server đã có bot giữ nguyên cấu hình cũ. Lệnh Danbooru `/art*` dùng công tắc riêng `/settings art`.
 - Khi Chat AI đang bật: nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
 - Hỗ trợ tìm thông tin trên web, đọc link, ảnh và video ngắn tối đa 2 phút; tạo/sửa ảnh khi được yêu cầu.
 - Study Mode hỗ trợ giải bài tập với các nút **Gợi ý**, **Chép đề**, **Xuất PNG**. Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
@@ -65,6 +65,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 ### 🖼️Danbooru
 
 - Tìm ảnh anime, hình nền và thông tin tác giả/nguồn ảnh. `/artecchi` và `/artnsfw` chỉ dùng trong kênh Age-Restricted/NSFW.
+- Danbooru (`/art*`) là nhóm **Art** riêng, mặc định **bật** trên server mới; quản trị viên tắt/bật bằng `/settings art`. Không phụ thuộc Chat AI; server đã có bot giữ nguyên hành vi cũ.
 
 ### 🔎Tìm nguồn ảnh
 
@@ -241,7 +242,7 @@ Bạn cũng có thể nhấp phải tin có ảnh → **Apps → Tạo sticker &
 
 ### AI và quyền riêng tư
 
-Server mới mời Peto mặc định tắt **Chat AI** (không ảnh hưởng `/art*` hay nhạc). Quản trị viên bật bằng `/settings ai`. Khi đã bật: nhắc `@Peto` hoặc reply bot để trò chuyện; nhấp phải tin nhắn → **Apps → Hỏi Peto** để nhờ giải thích, dịch hoặc tóm tắt. Ví dụ: `@Peto giải bài này`, `@Peto video này nói gì?`, `@Peto full kit của ...`.
+Server mới mời Peto mặc định tắt **Chat AI** (nhạc luôn sẵn sàng; `/art*` dùng `/settings art`). Quản trị viên bật Chat AI bằng `/settings ai`. Khi đã bật: nhắc `@Peto` hoặc reply bot để trò chuyện; nhấp phải tin nhắn → **Apps → Hỏi Peto** để nhờ giải thích, dịch hoặc tóm tắt. Ví dụ: `@Peto giải bài này`, `@Peto video này nói gì?`, `@Peto full kit của ...`.
 
 | Lệnh | Chức năng |
 | --- | --- |
@@ -294,6 +295,7 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 | --- | --- |
 | `/settings notifications <feature> [target]` | Chọn kênh, role và bật/tắt thông báo reset, gift code hoặc Project Moon. |
 | `/settings ai [capability]` | Bật/tắt Chat AI, chọn kênh/role, chế độ trò chuyện, các khả năng và giới hạn chống spam. Server mới mời mặc định tắt Chat AI. |
+| `/settings art` | Bật/tắt lệnh Danbooru `/art*` trên server. Mặc định bật trên server mới; không phụ thuộc Chat AI. |
 | `/economy status` | Xem trạng thái và cấu hình Economy của server. |
 | `/economy enable` | Bật kiếm Peto Points và gacha có lưu bộ sưu tập. |
 | `/economy disable` | Tắt Economy; số dư và bộ sưu tập đã có vẫn được giữ. |
