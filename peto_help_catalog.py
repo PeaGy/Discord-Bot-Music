@@ -200,7 +200,9 @@ HELP_CATEGORIES: dict[str, tuple[str, str]] = {
             "khả năng và giới hạn chống spam. Server mới mời mặc định tắt "
             "Chat AI.\n"
             "`/settings art` — Bật/tắt Danbooru `/art*` (mặc định bật trên "
-            "server mới; không phụ thuộc Chat AI).\n\n"
+            "server mới; không phụ thuộc Chat AI).\n"
+            "`/settings media` — Bật/tắt `/download` và social embed "
+            "(mặc định bật trên server mới; hai công tắc độc lập).\n\n"
             "**Gift Code**\n"
             "`/coupon codes <game>` — Xem code chưa dùng còn hoạt động\n"
             "`/coupon subscribe <game> [account_id] [auto_redeem]` — Bật DM; "
@@ -218,6 +220,9 @@ HELP_CATEGORIES: dict[str, tuple[str, str]] = {
     "media": (
         "📥 Universal Media Downloader",
         (
+            "`/settings media` — Quản trị viên (Manage Server) bật/tắt "
+            "`/download` và social embed riêng; mặc định **bật** khi mời bot "
+            "mới. Server đã có bot giữ nguyên hành vi cũ.\n\n"
             "Dùng `/download link:<URL> [format]` để tạo embed có tiêu đề, thumbnail, tác giả, "
             "thời lượng, định dạng và nút tải. Bot không tự quét các link được gửi "
             "trong chat. Toàn bộ panel và file tải đều **Only Visible to you**; "

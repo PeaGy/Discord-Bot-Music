@@ -3,6 +3,9 @@
 Chat AI remains owned by ``guild_ai_settings.response_mode``. Music has no
 kill-switch. Missing rows use the category default so existing guilds keep
 current behavior until an admin opens the panel or a seed/join inserts a row.
+
+Media uses two rows so ``/download`` and social embeds can be toggled
+independently (both default ON for new guilds).
 """
 
 from __future__ import annotations
@@ -20,17 +23,24 @@ load_dotenv()
 
 
 # Categories that may appear in guild_feature_toggles. Music is intentionally
-# absent. Media/games are reserved for later phases; art ships first.
-FEATURE_CATEGORIES = ("art", "media", "games")
+# absent. Games remain reserved for a later phase.
+FEATURE_CATEGORIES = ("art", "media", "media_embeds", "games")
 CATEGORY_DEFAULTS: dict[str, bool] = {
     "art": True,  # Danbooru /art* — ON for new guilds; missing row = ON
-    "media": True,  # /download default ON when media toggle ships
+    "media": True,  # /download — ON for new guilds; missing row = ON
+    "media_embeds": True,  # Pixiv / FxTwitter / IG embeds — ON
     "games": True,
 }
 ART_CATEGORY = "art"
+MEDIA_CATEGORY = "media"
+MEDIA_EMBEDS_CATEGORY = "media_embeds"
 ART_DISABLED_MESSAGE = (
     "❌ Danbooru (`/art*`) đang tắt trên server này. "
     "Quản trị viên (Manage Server) bật lại bằng `/settings art`."
+)
+MEDIA_DOWNLOAD_DISABLED_MESSAGE = (
+    "❌ `/download` đang tắt trên server này. "
+    "Quản trị viên (Manage Server) bật lại bằng `/settings media`."
 )
 
 
@@ -134,8 +144,9 @@ class GuildFeatureToggleStore:
     ) -> GuildFeatureToggle:
         """Insert a category row only when missing; never rewrite existing rows.
 
-        New invites and first-open panels use the category default (art = ON).
-        ``legacy=True`` marks already-known guilds from the first art rollout.
+        New invites and first-open panels use the category default (ON for
+        art/media/media_embeds). ``legacy=True`` marks already-known guilds
+        from that category's first rollout seed.
         """
         if category not in FEATURE_CATEGORIES:
             raise ValueError("Nhóm tính năng không hợp lệ")
@@ -204,7 +215,7 @@ class GuildFeatureToggleStore:
         guild_ids: list[int],
         category: str = ART_CATEGORY,
     ) -> None:
-        """First art rollout seeds known guilds ON; later joins use ensure()."""
+        """First rollout for a category seeds known guilds ON; later joins use ensure()."""
         if category not in FEATURE_CATEGORIES:
             raise ValueError("Nhóm tính năng không hợp lệ")
         meta_key = f"existing_guilds_seeded_{category}"
