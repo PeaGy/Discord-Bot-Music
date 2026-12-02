@@ -154,6 +154,19 @@ class AIActions(commands.Cog):
         self.bot.tree.remove_command(self.sticker_menu.name, type=self.sticker_menu.type)
 
     async def ask_peto(self, interaction: discord.Interaction, message: discord.Message):
+        # Global sync cannot hide Apps → Hỏi Peto per guild cleanly; deny early
+        # when Chat AI (response_mode) is off so the modal never opens.
+        if interaction.guild_id is not None:
+            cog = self.bot.get_cog("GrokChat")
+            ai_settings = getattr(cog, "ai_settings", None) if cog is not None else None
+            if ai_settings is not None:
+                policy = await ai_settings.ensure(int(interaction.guild_id))
+                if getattr(policy, "response_mode", None) == "off":
+                    return await interaction.response.send_message(
+                        "❌ **Chat AI** đang tắt trong server này. "
+                        "Quản trị viên bật lại bằng `/settings ai`.",
+                        ephemeral=True,
+                    )
         await interaction.response.send_modal(AskPetoModal(self.bot, message))
 
     async def make_sticker(self, interaction: discord.Interaction, message: discord.Message):

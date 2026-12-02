@@ -27,7 +27,8 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 ### 🤖Trợ lý AI
 
-- Nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
+- Server mới mời Peto mặc định **tắt Chat AI**; quản trị viên bật bằng `/settings ai`. Server đã có bot giữ nguyên cấu hình cũ. Lệnh Danbooru `/art*` không phụ thuộc Chat AI.
+- Khi Chat AI đang bật: nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
 - Hỗ trợ tìm thông tin trên web, đọc link, ảnh và video ngắn tối đa 2 phút; tạo/sửa ảnh khi được yêu cầu.
 - Study Mode hỗ trợ giải bài tập với các nút **Gợi ý**, **Chép đề**, **Xuất PNG**. Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
 
@@ -240,7 +241,7 @@ Bạn cũng có thể nhấp phải tin có ảnh → **Apps → Tạo sticker &
 
 ### AI và quyền riêng tư
 
-Nhắc `@Peto` hoặc reply bot để trò chuyện; nhấp phải tin nhắn → **Apps → Hỏi Peto** để nhờ giải thích, dịch hoặc tóm tắt. Ví dụ: `@Peto giải bài này`, `@Peto video này nói gì?`, `@Peto full kit của ...`.
+Server mới mời Peto mặc định tắt **Chat AI** (không ảnh hưởng `/art*` hay nhạc). Quản trị viên bật bằng `/settings ai`. Khi đã bật: nhắc `@Peto` hoặc reply bot để trò chuyện; nhấp phải tin nhắn → **Apps → Hỏi Peto** để nhờ giải thích, dịch hoặc tóm tắt. Ví dụ: `@Peto giải bài này`, `@Peto video này nói gì?`, `@Peto full kit của ...`.
 
 | Lệnh | Chức năng |
 | --- | --- |
@@ -292,7 +293,7 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 | Lệnh | Chức năng |
 | --- | --- |
 | `/settings notifications <feature> [target]` | Chọn kênh, role và bật/tắt thông báo reset, gift code hoặc Project Moon. |
-| `/settings ai [capability]` | Chọn kênh/role dùng AI, chế độ trò chuyện, các khả năng và giới hạn chống spam. |
+| `/settings ai [capability]` | Bật/tắt Chat AI, chọn kênh/role, chế độ trò chuyện, các khả năng và giới hạn chống spam. Server mới mời mặc định tắt Chat AI. |
 | `/economy status` | Xem trạng thái và cấu hình Economy của server. |
 | `/economy enable` | Bật kiếm Peto Points và gacha có lưu bộ sưu tập. |
 | `/economy disable` | Tắt Economy; số dư và bộ sưu tập đã có vẫn được giữ. |

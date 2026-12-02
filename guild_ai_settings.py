@@ -104,7 +104,7 @@ class GuildAISettingsStore:
                 """
                 CREATE TABLE IF NOT EXISTS guild_ai_settings (
                     guild_id INTEGER PRIMARY KEY,
-                    response_mode TEXT NOT NULL DEFAULT 'mention',
+                    response_mode TEXT NOT NULL DEFAULT 'off',
                     memory_enabled INTEGER NOT NULL DEFAULT 1,
                     web_enabled INTEGER NOT NULL DEFAULT 1,
                     limbus_enabled INTEGER NOT NULL DEFAULT 1,
@@ -187,19 +187,27 @@ class GuildAISettingsStore:
             await db.close()
 
     async def ensure(self, guild_id: int, *, legacy: bool = False, updated_by: int = 0) -> GuildAIPolicy:
+        """Create a policy row only when missing; never rewrite an existing row.
+
+        New invites (`legacy=False`) default Chat AI to ``off``. First-rollout /
+        already-known guilds (`legacy=True`) keep the historical ``mention`` ON
+        default so existing communities are unchanged.
+        """
         now = int(time.time())
+        # Internal column remains response_mode; user-facing label is "Chat AI".
+        response_mode = "mention" if legacy else "off"
         db = await self._connect()
         try:
             await db.execute(
                 """
                 INSERT OR IGNORE INTO guild_ai_settings (
-                    guild_id, cooldown_seconds, heavy_cooldown_seconds,
+                    guild_id, response_mode, cooldown_seconds, heavy_cooldown_seconds,
                     max_concurrent, max_video_seconds,
                     legacy, created_at, updated_by, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    int(guild_id), DEFAULT_COOLDOWN_SECONDS,
+                    int(guild_id), response_mode, DEFAULT_COOLDOWN_SECONDS,
                     DEFAULT_HEAVY_COOLDOWN_SECONDS, DEFAULT_MAX_CONCURRENT,
                     DEFAULT_MAX_VIDEO_SECONDS, int(legacy), now, int(updated_by), now,
                 ),
