@@ -4,12 +4,16 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from commands.danbooru import Danbooru
-from commands.settings import ArtSettingsView, MediaSettingsView, Settings
+from commands.settings import ArtSettingsView, GamesSettingsView, MediaSettingsView, Settings
+from features.limbus_gacha import LimbusGacha
+from features.limbus_wiki import LimbusWiki
 from features.media_downloader import MediaDownloader
 from features.social_embeds import SocialEmbeds
 from guild_feature_toggles import (
     ART_CATEGORY,
     ART_DISABLED_MESSAGE,
+    GAMES_CATEGORY,
+    GAMES_DISABLED_MESSAGE,
     MEDIA_CATEGORY,
     MEDIA_DOWNLOAD_DISABLED_MESSAGE,
     MEDIA_EMBEDS_CATEGORY,
@@ -37,6 +41,10 @@ class GuildFeatureToggleStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.store.get(99, MEDIA_CATEGORY))
         self.assertIsNone(await self.store.get(99, MEDIA_EMBEDS_CATEGORY))
 
+    async def test_missing_row_treats_games_as_enabled(self):
+        self.assertTrue(await self.store.is_enabled(99, GAMES_CATEGORY))
+        self.assertIsNone(await self.store.get(99, GAMES_CATEGORY))
+
     async def test_new_guild_ensure_defaults_art_on(self):
         toggle = await self.store.ensure(42, ART_CATEGORY, legacy=False)
         self.assertEqual(toggle.category, ART_CATEGORY)
@@ -51,6 +59,13 @@ class GuildFeatureToggleStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(embeds.enabled)
         self.assertFalse(download.legacy)
         self.assertFalse(embeds.legacy)
+
+    async def test_new_guild_ensure_defaults_games_on(self):
+        toggle = await self.store.ensure(42, GAMES_CATEGORY, legacy=False)
+        self.assertEqual(toggle.category, GAMES_CATEGORY)
+        self.assertTrue(toggle.enabled)
+        self.assertFalse(toggle.legacy)
+        self.assertTrue(await self.store.is_enabled(42, GAMES_CATEGORY))
 
     async def test_media_download_and_embeds_are_independent(self):
         await self.store.ensure(7, MEDIA_CATEGORY)
@@ -103,6 +118,22 @@ class GuildFeatureToggleStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(second.enabled)
         self.assertFalse(second.legacy)
 
+    async def test_games_rollout_seeds_on_without_rewriting(self):
+        await self.store.seed_existing_guilds([1, 2], GAMES_CATEGORY)
+        first = await self.store.get(1, GAMES_CATEGORY)
+        second = await self.store.get(2, GAMES_CATEGORY)
+        self.assertTrue(first.enabled)
+        self.assertTrue(second.enabled)
+        self.assertTrue(first.legacy)
+        self.assertTrue(second.legacy)
+
+        await self.store.set_enabled(1, GAMES_CATEGORY, False, 9)
+        await self.store.seed_existing_guilds([1, 2, 3], GAMES_CATEGORY)
+        self.assertFalse((await self.store.get(1, GAMES_CATEGORY)).enabled)
+        third = await self.store.get(3, GAMES_CATEGORY)
+        self.assertTrue(third.enabled)
+        self.assertFalse(third.legacy)
+
     async def test_set_enabled_persists_off_and_on(self):
         await self.store.ensure(5, ART_CATEGORY)
         off = await self.store.set_enabled(5, ART_CATEGORY, False, 9)
@@ -126,7 +157,7 @@ class ArtSettingsPanelTests(unittest.IsolatedAsyncioTestCase):
         cog.feature_store = self.store
         self.assertEqual(
             {command.name for command in cog.settings.commands},
-            {"notifications", "ai", "art", "media", "features"},
+            {"notifications", "ai", "art", "media", "games", "features"},
         )
         toggle = GuildFeatureToggle(
             guild_id=1,
@@ -181,6 +212,40 @@ class MediaSettingsPanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Đang tắt", embed.description or "")
         self.assertIn("/settings ai", embed.description or "")
         self.assertIn("/settings art", embed.description or "")
+        self.assertLessEqual(len(embed.description or ""), 4096)
+
+
+class GamesSettingsPanelTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = GuildFeatureToggleStore(Path(self.tempdir.name) / "settings.db")
+        await self.store.init()
+
+    async def asyncTearDown(self):
+        self.tempdir.cleanup()
+
+    async def test_games_settings_panel_and_command_surface(self):
+        cog = Settings(bot=object())
+        cog.feature_store = self.store
+        self.assertIn(
+            "games",
+            {command.name for command in cog.settings.commands},
+        )
+        toggle = GuildFeatureToggle(
+            guild_id=1,
+            category=GAMES_CATEGORY,
+            enabled=True,
+            updated_by=0,
+            updated_at=0,
+        )
+        view = GamesSettingsView(cog, guild_id=1, user_id=2, toggle=toggle)
+        self.assertEqual(len(view.children), 2)
+        embed = await view.build_embed()
+        self.assertIn("/gacha", embed.description or "")
+        self.assertIn("/exchange", embed.description or "")
+        self.assertIn("/limbusasset", embed.description or "")
+        self.assertIn("Đang bật", embed.description or "")
+        self.assertIn("/economy", embed.description or "")
         self.assertLessEqual(len(embed.description or ""), 4096)
 
 
@@ -329,6 +394,86 @@ class SocialEmbedsGateTests(unittest.IsolatedAsyncioTestCase):
 
         store.is_enabled.assert_awaited_once_with(44, MEDIA_EMBEDS_CATEGORY)
         cog._send_x.assert_awaited_once()
+
+
+class GamesGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gacha_denies_when_games_off(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=False)
+        cog = LimbusGacha(bot=MagicMock())
+        cog.feature_store = store
+
+        interaction = MagicMock()
+        interaction.guild_id = 55
+        interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+
+        await cog.gacha.callback(cog, interaction)
+
+        interaction.response.send_message.assert_awaited_once()
+        denial = interaction.response.send_message.await_args.args[0]
+        self.assertEqual(denial, GAMES_DISABLED_MESSAGE)
+        interaction.response.defer.assert_not_awaited()
+        store.is_enabled.assert_awaited_once_with(55, GAMES_CATEGORY)
+
+    async def test_exchange_identity_denies_when_games_off(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=False)
+        cog = LimbusGacha(bot=MagicMock())
+        cog.feature_store = store
+
+        interaction = MagicMock()
+        interaction.guild_id = 56
+        interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+
+        await cog.exchange_identity.callback(cog, interaction, identity="Dummy")
+
+        interaction.response.send_message.assert_awaited_once_with(
+            GAMES_DISABLED_MESSAGE, ephemeral=True
+        )
+        interaction.response.defer.assert_not_awaited()
+
+    async def test_limbusasset_status_denies_when_games_off(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=False)
+        cog = LimbusWiki(bot=MagicMock())
+        cog.feature_store = store
+
+        interaction = MagicMock()
+        interaction.guild_id = 57
+        interaction.response.send_message = AsyncMock()
+
+        await cog.asset_status.callback(cog, interaction)
+
+        interaction.response.send_message.assert_awaited_once_with(
+            GAMES_DISABLED_MESSAGE, ephemeral=True
+        )
+        store.is_enabled.assert_awaited_once_with(57, GAMES_CATEGORY)
+
+    async def test_limbusasset_status_allows_dm_without_toggle_check(self):
+        store = MagicMock()
+        store.is_enabled = AsyncMock(return_value=False)
+        cog = LimbusWiki(bot=MagicMock())
+        cog.feature_store = store
+        cog._asset_status_sync = MagicMock(
+            return_value={"total": 1, "with_image": 1, "last_sync": None}
+        )
+
+        interaction = MagicMock()
+        interaction.guild_id = None
+        interaction.response.send_message = AsyncMock()
+
+        with patch(
+            "features.limbus_wiki.asyncio.to_thread",
+            new=AsyncMock(return_value=cog._asset_status_sync()),
+        ):
+            await cog.asset_status.callback(cog, interaction)
+
+        store.is_enabled.assert_not_awaited()
+        interaction.response.send_message.assert_awaited_once()
+        message = interaction.response.send_message.await_args.args[0]
+        self.assertIn("Limbus Asset Sync", message)
 
 
 if __name__ == "__main__":

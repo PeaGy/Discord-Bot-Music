@@ -20,6 +20,12 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from guild_feature_toggles import (
+    GAMES_CATEGORY,
+    GAMES_DISABLED_MESSAGE,
+    GuildFeatureToggleStore,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -957,9 +963,11 @@ class LimbusWiki(commands.Cog):
         self.request_lock = asyncio.Lock()
         self.last_request_at = 0.0
         self.asset_tasks: set[asyncio.Task] = set()
+        self.feature_store = GuildFeatureToggleStore()
 
     async def cog_load(self) -> None:
         await asyncio.to_thread(self._init_db_sync)
+        await self.feature_store.init()
         timeout = aiohttp.ClientTimeout(total=45, connect=15, sock_read=35)
         self.session = aiohttp.ClientSession(
             timeout=timeout,
@@ -2263,8 +2271,22 @@ class LimbusWiki(commands.Cog):
             return page
         return await asyncio.to_thread(self._find_ego_page_sync, query)
 
+    async def games_allowed(self, interaction: discord.Interaction) -> bool:
+        """Deny guild /limbusasset when category games is off; DMs stay available."""
+        guild_id = interaction.guild_id
+        if not isinstance(guild_id, int):
+            return True
+        if await self.feature_store.is_enabled(int(guild_id), GAMES_CATEGORY):
+            return True
+        await interaction.response.send_message(
+            GAMES_DISABLED_MESSAGE, ephemeral=True
+        )
+        return False
+
     @limbusasset.command(name="status", description="Xem trạng thái kho artwork Limbus")
     async def asset_status(self, interaction: discord.Interaction) -> None:
+        if not await self.games_allowed(interaction):
+            return
         status = await asyncio.to_thread(self._asset_status_sync)
         last_sync = (
             f"<t:{status['last_sync']}:R>" if status["last_sync"] else "chưa có"
@@ -2283,6 +2305,8 @@ class LimbusWiki(commands.Cog):
     async def asset_preview(
         self, interaction: discord.Interaction, name: str
     ) -> None:
+        if not await self.games_allowed(interaction):
+            return
         await interaction.response.defer(ephemeral=True, thinking=True)
         page = await self._asset_page_for_query(name)
         if not page:
@@ -2322,6 +2346,8 @@ class LimbusWiki(commands.Cog):
     )
     @app_commands.describe(name="Tên đầy đủ hoặc alias Identity/E.G.O")
     async def asset_sync(self, interaction: discord.Interaction, name: str) -> None:
+        if not await self.games_allowed(interaction):
+            return
         if not await self.bot.is_owner(interaction.user):
             return await interaction.response.send_message(
                 "❌ Chỉ chủ bot mới được buộc đồng bộ Limbus asset.", ephemeral=True
