@@ -45,6 +45,11 @@ from economy_store import (
     InsufficientPoints,
     get_economy_store,
 )
+from guild_feature_toggles import (
+    GAMES_CATEGORY,
+    GAMES_DISABLED_MESSAGE,
+    GuildFeatureToggleStore,
+)
 from features._blue_archive_gacha import (
     GAME_ID as BLUE_ARCHIVE_GAME_ID,
     BlueArchiveBanner,
@@ -853,6 +858,8 @@ class LimbusGachaView(discord.ui.View):
             return await interaction.response.send_message(
                 "⏳ Lượt quay trước vẫn đang được dựng ảnh.", ephemeral=True
             )
+        if not await self.cog.games_allowed(interaction):
+            return
         await interaction.response.defer()
         async with self.roll_lock:
             try:
@@ -894,6 +901,8 @@ class LimbusGachaView(discord.ui.View):
     async def show_rates(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
+        if not await self.cog.games_allowed(interaction):
+            return
         pool = await self.cog.get_pool()
         await interaction.response.send_message(
             embed=build_rates_embed(pool), ephemeral=True
@@ -951,6 +960,8 @@ class BlueArchiveGachaView(discord.ui.View):
             return await interaction.response.send_message(
                 "⏳ Lượt tuyển sinh trước vẫn đang được dựng ảnh.", ephemeral=True
             )
+        if not await self.cog.games_allowed(interaction):
+            return
         await interaction.response.defer()
         async with self.roll_lock:
             try:
@@ -995,6 +1006,8 @@ class BlueArchiveGachaView(discord.ui.View):
     async def show_rates(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
+        if not await self.cog.games_allowed(interaction):
+            return
         banner = await self.cog.blue_archive.get_banner(self.region)
         target = banner.target(str(self.target_id))
         await interaction.response.send_message(
@@ -1043,6 +1056,8 @@ class FGOGachaView(discord.ui.View):
             return await interaction.response.send_message(
                 "⏳ Lượt triệu hồi trước vẫn đang được dựng ảnh.", ephemeral=True
             )
+        if not await self.cog.games_allowed(interaction):
+            return
         await interaction.response.defer()
         async with self.roll_lock:
             try:
@@ -1086,6 +1101,8 @@ class FGOGachaView(discord.ui.View):
     async def show_rates(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
+        if not await self.cog.games_allowed(interaction):
+            return
         pool = await self.cog.fgo.get_pool(self.region)
         await interaction.response.send_message(
             embed=fgo_rates_embed(pool), ephemeral=True
@@ -1140,6 +1157,8 @@ class BrownDust2GachaView(discord.ui.View):
             return await interaction.response.send_message(
                 "⏳ Lượt Draw trước vẫn đang được dựng ảnh.", ephemeral=True
             )
+        if not await self.cog.games_allowed(interaction):
+            return
         await interaction.response.defer()
         async with self.roll_lock:
             try:
@@ -1183,6 +1202,8 @@ class BrownDust2GachaView(discord.ui.View):
     async def show_rates(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
+        if not await self.cog.games_allowed(interaction):
+            return
         pool = await self.cog.brown_dust_2.get_pool()
         await interaction.response.send_message(
             embed=brown_dust_2_rates_embed(pool), ephemeral=True
@@ -1218,6 +1239,7 @@ class LimbusGacha(commands.Cog):
         self.image_semaphore = asyncio.Semaphore(10)
         self.art_cache_dir: Path | None = None
         self.economy_store = get_economy_store(bot)
+        self.feature_store = GuildFeatureToggleStore()
         self.blue_archive = BlueArchiveGachaService()
         self.fgo = FGOGachaService()
         self.brown_dust_2 = BrownDust2GachaService()
@@ -1229,6 +1251,7 @@ class LimbusGacha(commands.Cog):
             _prepare_art_cache_dir, ART_CACHE_DIR
         )
         await self.economy_store.init()
+        await self.feature_store.init()
         timeout = aiohttp.ClientTimeout(
             total=IMAGE_TIMEOUT_SECONDS,
             connect=min(15, IMAGE_TIMEOUT_SECONDS),
@@ -1809,6 +1832,18 @@ class LimbusGacha(commands.Cog):
             if entry.name not in owned and (not needle or needle in _roster_key(entry.name))
         ][:25]
 
+    async def games_allowed(self, interaction: discord.Interaction) -> bool:
+        """Deny guild game slash/buttons when category games is off."""
+        guild_id = interaction.guild_id
+        if not isinstance(guild_id, int):
+            return True
+        if await self.feature_store.is_enabled(int(guild_id), GAMES_CATEGORY):
+            return True
+        await interaction.response.send_message(
+            GAMES_DISABLED_MESSAGE, ephemeral=True
+        )
+        return False
+
     @exchange_group.command(
         name="identity",
         description="Đổi 200 Extraction Points lấy một Identity 3★ chưa sở hữu",
@@ -1820,6 +1855,8 @@ class LimbusGacha(commands.Cog):
         self, interaction: discord.Interaction, identity: str
     ) -> None:
         assert interaction.guild_id is not None
+        if not await self.games_allowed(interaction):
+            return
         await interaction.response.defer(thinking=True)
         try:
             pool = await self.get_exchange_catalog()
@@ -1899,6 +1936,8 @@ class LimbusGacha(commands.Cog):
         self, interaction: discord.Interaction, ego: str
     ) -> None:
         assert interaction.guild_id is not None
+        if not await self.games_allowed(interaction):
+            return
         await interaction.response.defer(thinking=True)
         try:
             catalog = await self.get_exchange_catalog()
@@ -1984,6 +2023,8 @@ class LimbusGacha(commands.Cog):
         server: app_commands.Choice[str] | None = None,
         target: str | None = None,
     ) -> None:
+        if not await self.games_allowed(interaction):
+            return
         game_id = game.value if game else "limbus"
         count = pulls.value if pulls else (11 if game_id == FGO_GAME_ID else 10)
         await interaction.response.defer(thinking=True)

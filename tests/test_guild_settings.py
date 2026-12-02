@@ -53,7 +53,7 @@ class GuildSettingsStoreTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             {command.name for command in cog.settings.commands},
-            {"notifications", "ai", "art", "media", "features"},
+            {"notifications", "ai", "art", "media", "games", "features"},
         )
         self.assertIn("limbus_company", TARGET_LABELS["daily_reset"])
         self.assertIn("brown_dust_2", TARGET_LABELS["coupon"])

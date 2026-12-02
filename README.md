@@ -39,6 +39,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 - Tra cứu Limbus Company: Identity, E.G.O, kỹ năng, trạng thái, cốt truyện và gợi ý đội hình; có card minh họa bộ kỹ năng.
 - `/gacha` hỗ trợ **Limbus Company**, **Blue Archive**, **Fate/Grand Order** và **Brown Dust 2**. Mặc định là mô phỏng miễn phí khi server chưa bật Economy.
+- Quản trị viên bật/tắt nhóm Games (`/gacha`, `/exchange`, `/limbusasset`) bằng `/settings games` (mặc định bật trên server mới; Economy vẫn dùng `/economy`).
 - Theo dõi tin Limbus và thông báo video mới từ kênh YouTube chính thức của Project Moon.
 
 ![Giao diện gacha](./assets/gacha.png)
@@ -258,7 +259,7 @@ Server mới mời Peto mặc định tắt **Chat AI** (nhạc luôn sẵn sàn
 
 | Lệnh | Chức năng |
 | --- | --- |
-| `/gacha [game] [pulls] [server] [target]` | Chọn game và quay ×1/×10; FGO dùng ×1/×11. `server` chọn khu vực BA/FGO, `target` chọn nhân vật pickup BA. |
+| `/gacha [game] [pulls] [server] [target]` | Chọn game và quay ×1/×10; FGO dùng ×1/×11. `server` chọn khu vực BA/FGO, `target` chọn nhân vật pickup BA. Quản trị viên tắt/bật bằng `/settings games`. |
 | `/points [member]` | Xem số dư Peto Points, Extraction Points và điểm tuần của bạn hoặc thành viên khác. |
 | `/collection [member] [game] [rarity] [page]` | Xem bộ sưu tập theo game, lọc độ hiếm và chọn trang. |
 | `/rank [game]` | Xem top 5 thành viên theo số nhân vật/vật phẩm khác nhau đã sưu tập. |
@@ -301,6 +302,7 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 | `/settings ai [capability]` | Bật/tắt Chat AI, chọn kênh/role, chế độ trò chuyện, các khả năng và giới hạn chống spam. Server mới mời mặc định tắt Chat AI. |
 | `/settings art` | Bật/tắt lệnh Danbooru `/art*` trên server. Mặc định bật trên server mới; không phụ thuộc Chat AI. |
 | `/settings media` | Bật/tắt `/download` và social embed (Pixiv / X·Twitter / Instagram) trên server. Hai công tắc độc lập; mặc định bật trên server mới. |
+| `/settings games` | Bật/tắt `/gacha`, `/exchange` và `/limbusasset` trên server. Mặc định bật trên server mới; không tắt Economy / Daily Reset / Coupon. |
 | `/economy status` | Xem trạng thái và cấu hình Economy của server. |
 | `/economy enable` | Bật kiếm Peto Points và gacha có lưu bộ sưu tập. |
 | `/economy disable` | Tắt Economy; số dư và bộ sưu tập đã có vẫn được giữ. |
