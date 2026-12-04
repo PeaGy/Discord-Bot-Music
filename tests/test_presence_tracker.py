@@ -4,7 +4,9 @@ from types import SimpleNamespace
 import discord
 
 from features.presence_tracker import (
+    AppIconResolver,
     PresenceTracker,
+    asset_image_url,
     build_snapshot,
     extract_spotify,
     parse_allowlist,
@@ -105,6 +107,47 @@ class SerializeTests(unittest.TestCase):
         self.assertEqual(spotify["album"], "Album")
         self.assertEqual(spotify["timestamps"]["start"], start_ms)
 
+    def test_serialize_activity_keeps_dict_timestamps_and_assets(self):
+        # discord.py lưu timestamps/assets dạng dict; trước đây bị bỏ mất.
+        start_ms = int(datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        activity = discord.Activity(
+            name="Genshin Impact",
+            type=0,
+            application_id=762434991303950386,
+            timestamps={"start": start_ms},
+            assets={"large_image": "1234567890", "large_text": "Teyvat", "small_image": "mp:external/abc/x.png"},
+        )
+        payload = serialize_activity(activity)
+        self.assertEqual(payload["timestamps"], {"start": start_ms})
+        self.assertEqual(payload["assets"]["large_text"], "Teyvat")
+        self.assertEqual(
+            payload["assets"]["large_image_url"],
+            "https://cdn.discordapp.com/app-assets/762434991303950386/1234567890.png",
+        )
+        self.assertEqual(payload["assets"]["small_image_url"], "https://media.discordapp.net/external/abc/x.png")
+
+    def test_serialize_detected_game_has_start(self):
+        start_ms = int(datetime(2026, 12, 4, 9, 30, tzinfo=timezone.utc).timestamp() * 1000)
+        activity = discord.Activity(name="ROBLOX", type=0, application_id=363445589247131668, timestamps={"start": start_ms})
+        payload = serialize_activity(activity)
+        self.assertEqual(payload["application_id"], "363445589247131668")
+        self.assertEqual(payload["timestamps"]["start"], start_ms)
+        self.assertNotIn("assets", payload)
+
+    def test_serialize_discord_game_start_property(self):
+        # discord.Game không có thuộc tính timestamps, chỉ có property start.
+        start_ms = int(datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        game = discord.Game(name="Umamusume", timestamps={"start": start_ms})
+        self.assertFalse(hasattr(game, "timestamps"))
+        payload = serialize_activity(game)
+        self.assertEqual(payload["timestamps"]["start"], start_ms)
+
+    def test_asset_image_url_prefixes(self):
+        self.assertEqual(asset_image_url("spotify:abc"), "https://i.scdn.co/image/abc")
+        self.assertEqual(asset_image_url("youtube:vid"), "https://i.ytimg.com/vi/vid/hqdefault.jpg")
+        self.assertIsNone(asset_image_url("123"))
+        self.assertIsNone(asset_image_url(None))
+
     def test_build_snapshot_shape(self):
         member = make_member()
         snapshot = build_snapshot(member)
@@ -138,6 +181,48 @@ class PresenceTrackerTests(unittest.IsolatedAsyncioTestCase):
         member = make_member()
         await tracker.on_presence_update(member, member)
         self.assertIsNone(tracker.get_snapshot(PEAGY_ID))
+
+    async def test_attaches_app_icon_for_detected_game(self):
+        calls = []
+
+        async def fake_fetch(app_id):
+            calls.append(app_id)
+            return {"id": app_id, "icon": "f00dcafe"}
+
+        tracker = make_tracker()
+        tracker.icons = AppIconResolver(fetch=fake_fetch)
+        roblox = discord.Activity(name="ROBLOX", type=0, application_id=363445589247131668)
+        member = make_member(activities=[roblox])
+        await tracker.on_presence_update(member, member)
+        await tracker.on_presence_update(member, member)
+        snap = tracker.get_snapshot(PEAGY_ID)
+        assert snap is not None
+        self.assertEqual(
+            snap["activities"][0]["icon_url"],
+            "https://cdn.discordapp.com/app-icons/363445589247131668/f00dcafe.png?size=128",
+        )
+        self.assertEqual(calls, ["363445589247131668"])  # cache: chỉ tra một lần
+
+    async def test_icon_lookup_failure_is_cached_and_harmless(self):
+        calls = []
+
+        async def broken_fetch(app_id):
+            calls.append(app_id)
+            raise OSError("network down")
+
+        resolver = AppIconResolver(fetch=broken_fetch)
+        self.assertIsNone(await resolver.lookup("363445589247131668"))
+        self.assertIsNone(await resolver.lookup("363445589247131668"))
+        self.assertIsNone(await resolver.lookup("not-a-number"))
+        self.assertEqual(len(calls), 1)
+
+    async def test_attach_skips_activity_with_rich_image(self):
+        async def fake_fetch(app_id):
+            raise AssertionError("không được tra khi đã có ảnh")
+
+        snapshot = {"activities": [{"application_id": "1", "assets": {"large_image_url": "https://x/y.png"}}]}
+        await AppIconResolver(fetch=fake_fetch).attach(snapshot)
+        self.assertNotIn("icon_url", snapshot["activities"][0])
 
     async def test_setup_hook_exists(self):
         import features.presence_tracker as module
