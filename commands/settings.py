@@ -1004,11 +1004,9 @@ def describe_jail_build(result) -> str:
     ]
     if result.failed:
         lines.append(f"⚠️ Không chỉnh được quyền ở: {names(result.failed)}")
-    if result.leaks:
-        lines.append(
-            "⚠️ Các kênh này mở riêng cho một số role hoặc người, nên tù nhân thuộc nhóm đó "
-            f"**vẫn thấy**: {names(result.leaks)}"
-        )
+    lines.append(
+        "Kênh nào mở riêng cho một role thì lúc bỏ tù Peto khóa thêm cho đúng người đó, ra tù trả lại như cũ."
+    )
     return "\n".join(lines)[:2000]
 
 

@@ -7,7 +7,7 @@ import io
 import logging
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 
 import aiohttp
@@ -26,6 +26,7 @@ JAIL_ROLE_NAME = "Tù nhân"
 JAIL_CHANNEL_NAME = "nhà-tù"
 RELEASE_CHECK_SECONDS = 15
 RELEASE_RETRY_SECONDS = 300
+CHANNEL_EDITS_AT_ONCE = 5
 AVATAR_TIMEOUT_SECONDS = 5
 DURATION_SUGGESTIONS = ("5 phút", "10 phút", "30 phút", "1 giờ", "6 giờ", "1 ngày")
 NO_JAIL_MESSAGE = (
@@ -43,27 +44,28 @@ class JailBuild:
     channel: discord.TextChannel
     locked: int = 0
     failed: list = field(default_factory=list)
-    leaks: list = field(default_factory=list)
 
 
-def leaking_channels(guild: discord.Guild, jail_role, jail_channel) -> list:
-    """Kênh mở riêng cho một role/người: phép riêng đó thắng lệnh cấm của role tù."""
-    leaks = []
-    for channel in guild.channels:
-        if channel.id == jail_channel.id or isinstance(channel, discord.CategoryChannel):
-            continue
-        for target, overwrite in channel.overwrites.items():
-            if overwrite.view_channel is not True or target.id == jail_role.id:
-                continue
-            if target.id == guild.id:  # @everyone: role tù vẫn cấm được
-                continue
-            if getattr(target, "bot", False):
-                continue
-            if isinstance(target, discord.Role) and target.is_bot_managed():
-                continue
-            leaks.append(channel)
-            break
-    return leaks
+def can_see(channel, member: discord.Member, jail_role: discord.Role) -> bool:
+    """Tù nhân có thấy kênh này không, tính theo đúng thứ tự ưu tiên của Discord.
+
+    Không dùng ``permissions_for``: ngay sau khi gắn, role tù chưa kịp có trong cache.
+    """
+    everyone = member.guild.default_role
+    roles = {role.id: role for role in (*member.roles, jail_role) if role.id != everyone.id}
+    visible = everyone.permissions.view_channel or any(
+        role.permissions.view_channel for role in roles.values()
+    )
+    base = channel.overwrites_for(everyone).view_channel
+    if base is not None:
+        visible = base
+    by_role = {channel.overwrites_for(role).view_channel for role in roles.values()}
+    if True in by_role:
+        visible = True
+    elif False in by_role:
+        visible = False
+    personal = channel.overwrites_for(member).view_channel
+    return visible if personal is None else personal
 
 
 def missing_permissions(guild: discord.Guild) -> list[str]:
@@ -197,8 +199,8 @@ class Moderation(commands.Cog):
         reason: str,
         *,
         extend: bool = False,
-    ) -> int:
-        """Nhốt và trả về thời điểm ra tù (epoch)."""
+    ) -> tuple[int, str]:
+        """Nhốt; trả về thời điểm ra tù (epoch) và dòng cảnh báo kênh chưa khóa được."""
         refusal = self._jail_refusal(target, settings)
         if refusal:
             raise JailError(refusal)
@@ -226,6 +228,7 @@ class Moderation(commands.Cog):
                 raise JailError("Discord không cho mình gắn role Tù nhân cho người này.") from error
             self._release_retry_at.pop((guild.id, target.id), None)
             await self.store.add_case(guild.id, target.id, actor.id, "jail", reason, seconds)
+            still_open = await self._lock_channels(target, role, channel, guild.channels)
 
         if target.voice and guild.me.guild_permissions.move_members:
             try:
@@ -238,7 +241,82 @@ class Moderation(commands.Cog):
             f"-# Tội danh: {reason} · Ra tù <t:{release_at}:R>",
             target,
         )
-        return release_at
+        warning = ""
+        if still_open:
+            names = ", ".join(item.mention for item in still_open[:10])
+            warning = f"\n⚠️ Mình chưa khóa được, tù nhân vẫn thấy: {names}"
+        return release_at, warning
+
+    async def _lock_channels(self, member, role, jail_channel, channels) -> list:
+        """Khóa riêng cho một người những kênh họ vẫn thấy. Trả về kênh không khóa được.
+
+        Gọi khi đang giữ khóa của server. Kênh được dò lại mỗi lần, không ghi sẵn trong code.
+        """
+        guild = member.guild
+        locked = await self.store.locks(guild.id, member.id)
+        targets = [
+            channel for channel in channels
+            if channel.id != jail_channel.id
+            and channel.id not in locked
+            # Khóa danh mục sẽ lan xuống kênh con đang đồng bộ, lúc trả lại dễ sai.
+            and not isinstance(channel, discord.CategoryChannel)
+            and can_see(channel, member, role)
+        ]
+        if not targets:
+            return []
+        await self.store.add_locks(guild.id, member.id, {
+            channel.id: channel.overwrites_for(member).view_channel for channel in targets
+        })
+
+        async def lock(channel) -> None:
+            overwrite = channel.overwrites_for(member)
+            overwrite.update(view_channel=False)
+            await channel.set_permissions(member, overwrite=overwrite, reason="Vào tù")
+
+        failed = await self._edit_channels(targets, lock)
+        # Chỉ quên kênh bị từ chối hẳn. Lỗi mạng thì có thể đã khóa rồi, phải nhớ để mở lại.
+        await self.store.remove_locks(guild.id, member.id, [
+            channel.id for channel, error in failed.items() if isinstance(error, discord.Forbidden)
+        ])
+        return list(failed)
+
+    async def _unlock_channels(self, guild: discord.Guild, user) -> list:
+        """Trả lại quyền xem như trước khi vào tù. Trả về kênh chưa gỡ được."""
+        locked = await self.store.locks(guild.id, user.id)
+        channels = {channel_id: guild.get_channel(channel_id) for channel_id in locked}
+
+        async def unlock(channel) -> None:
+            # Chỉ đụng quyền xem; quyền riêng khác của người này giữ nguyên.
+            overwrite = channel.overwrites_for(user)
+            overwrite.update(view_channel=locked[channel.id])
+            await channel.set_permissions(
+                user, overwrite=None if overwrite.is_empty() else overwrite, reason="Ra tù"
+            )
+
+        failed = await self._edit_channels([item for item in channels.values() if item], unlock)
+        failed_ids = {channel.id for channel in failed}
+        await self.store.remove_locks(
+            guild.id, user.id, [channel_id for channel_id in locked if channel_id not in failed_ids]
+        )
+        return list(failed)
+
+    @staticmethod
+    async def _edit_channels(channels, edit) -> dict:
+        slots = asyncio.Semaphore(CHANNEL_EDITS_AT_ONCE)
+        failed = {}
+
+        async def run(channel) -> None:
+            async with slots:
+                try:
+                    await edit(channel)
+                except discord.NotFound:
+                    pass  # Kênh hoặc quyền riêng đã bị xóa từ trước.
+                except (discord.HTTPException, aiohttp.ClientError, OSError) as error:
+                    logger.warning("Không đổi được quyền xem kênh %s: %s", channel.id, error)
+                    failed[channel] = error
+
+        await asyncio.gather(*(run(channel) for channel in channels))
+        return failed
 
     async def _say_in_jail(self, channel, text: str, target) -> None:
         if channel is None:
@@ -260,8 +338,14 @@ class Moderation(commands.Cog):
         except discord.NotFound:
             return None
 
-    async def _free(self, guild: discord.Guild, user_id: int, reason: str) -> discord.Member | None:
-        """Gỡ role rồi mới xóa án. Gọi khi đang giữ khóa của server."""
+    async def _free(
+        self, guild: discord.Guild, user_id: int, reason: str
+    ) -> tuple[discord.Member | None, list]:
+        """Gỡ role, mở lại kênh rồi mới xóa án. Gọi khi đang giữ khóa của server.
+
+        Trả về người được thả và các kênh chưa mở lại được; còn kênh nào thì án vẫn
+        được giữ ở trạng thái hết hạn để vòng lặp thử lại.
+        """
         settings = await self.store.settings(guild.id)
         role, _channel = self._jail_parts(guild, settings)
         member = await self._find_member(guild, user_id)
@@ -269,9 +353,29 @@ class Moderation(commands.Cog):
             # Không dựa vào member.roles: vừa nhốt xong thì cache có thể chưa có role,
             # bỏ qua là tù nhân kẹt mãi. Gỡ role không có thì Discord cũng không báo lỗi.
             await member.remove_roles(role, reason=reason)
+        failed = []
+        if await self.store.locks(guild.id, user_id):
+            # Người đã rời server vẫn phải được mở kênh, không thì quay lại vẫn bị khóa.
+            user = member or await self._find_user(user_id)
+            if user is not None:
+                failed = await self._unlock_channels(guild, user)
+        if failed:
+            now = int(time.time())
+            inmate = await self.store.inmate(guild.id, user_id) or Inmate(
+                guild.id, user_id, self.bot.user.id, "", now, now
+            )
+            await self.store.put_inmate(replace(inmate, release_at=now))
+            self._release_retry_at[(guild.id, user_id)] = time.monotonic() + RELEASE_RETRY_SECONDS
+            return member, failed
         await self.store.remove_inmate(guild.id, user_id)
         self._release_retry_at.pop((guild.id, user_id), None)
-        return member
+        return member, []
+
+    async def _find_user(self, user_id: int) -> discord.User | None:
+        try:
+            return self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
+        except discord.NotFound:
+            return None
 
     async def release_due(self) -> None:
         for due in await self.store.due_inmates(int(time.time())):
@@ -287,7 +391,7 @@ class Moderation(commands.Cog):
                     current = await self.store.inmate(*key)
                     if current is None or self._serving(current):
                         continue
-                    member = await self._free(guild, due.user_id, "Mãn hạn tù")
+                    member, failed = await self._free(guild, due.user_id, "Mãn hạn tù")
             except discord.HTTPException as error:
                 self._release_retry_at[key] = time.monotonic() + RELEASE_RETRY_SECONDS
                 logger.warning(
@@ -295,7 +399,7 @@ class Moderation(commands.Cog):
                     guild.id, due.user_id, RELEASE_RETRY_SECONDS, error,
                 )
                 continue
-            if member is not None:
+            if member is not None and not failed:
                 _role, channel = self._jail_parts(guild, await self.store.settings(guild.id))
                 await self._say_in_jail(
                     channel, rules.pick_line(rules.RELEASE_LINES, target=member.mention), member
@@ -331,6 +435,8 @@ class Moderation(commands.Cog):
             except discord.HTTPException as error:
                 logger.warning("Không nhốt lại được user=%s: %s", member.id, error)
                 return
+            if channel is not None:
+                await self._lock_channels(member, role, channel, member.guild.channels)
         await self._say_in_jail(
             channel,
             f"🏃 {member.mention} vượt ngục thất bại. Ra tù <t:{inmate.release_at}:R>.",
@@ -340,14 +446,41 @@ class Moderation(commands.Cog):
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel: discord.abc.GuildChannel) -> None:
         settings = await self.store.settings(channel.guild.id)
-        role, _jail = self._jail_parts(channel.guild, settings)
+        role, jail = self._jail_parts(channel.guild, settings)
+        if role is not None and jail is not None:
+            await self._hide_new_channel(channel, role)
+            await self._relock(channel.guild, role, jail, [channel])
+
+    async def _hide_new_channel(self, channel, role: discord.Role) -> None:
         # Kênh nhà tù được tạo kèm quyền riêng nên không rơi vào đây.
-        if role is None or channel.overwrites_for(role).view_channel is not None:
+        if channel.overwrites_for(role).view_channel is not None:
             return
         try:
             await self._hide_channel(channel, role)
         except discord.HTTPException as error:
             logger.warning("Không ẩn được kênh mới %s với tù nhân: %s", channel.id, error)
+
+    async def _relock(self, guild, role, jail_channel, channels, only: int | None = None) -> None:
+        """Khóa thêm kênh vừa lộ ra với những người đang ngồi tù."""
+        async with self._locks[guild.id]:
+            for inmate in await self.store.inmates(guild.id):
+                if not self._serving(inmate) or only not in (None, inmate.user_id):
+                    continue
+                member = guild.get_member(inmate.user_id)
+                if member is not None:
+                    await self._lock_channels(member, role, jail_channel, channels)
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
+        # Được thêm role lúc ngồi tù (ví dụ bot lên cấp) có thể mở lại kênh.
+        if before.roles == after.roles:
+            return
+        guild = after.guild
+        if not self._serving(await self.store.inmate(guild.id, after.id)):
+            return
+        role, jail = self._jail_parts(guild, await self.store.settings(guild.id))
+        if role is not None and jail is not None:
+            await self._relock(guild, role, jail, guild.channels, only=after.id)
 
     @staticmethod
     async def _hide_channel(channel, role: discord.Role) -> None:
@@ -403,9 +536,6 @@ class Moderation(commands.Cog):
                         continue
                 if not isinstance(item, discord.CategoryChannel):
                     result.locked += 1
-            result.leaks = [
-                item for item in leaking_channels(guild, role, channel) if item not in result.failed
-            ]
             return result
 
     # --- Lệnh --------------------------------------------------------------
@@ -435,7 +565,7 @@ class Moderation(commands.Cog):
         )
         if count >= limit:
             try:
-                release_at = await self._imprison(
+                release_at, warning = await self._imprison(
                     member, interaction.user, settings, rules.AUTO_JAIL_SECONDS,
                     f"đủ {limit} gậy, gậy cuối: {crime}", extend=True,
                 )
@@ -447,7 +577,7 @@ class Moderation(commands.Cog):
                     rules.AUTO_JAIL_LINES, target=member.mention, limit=limit,
                     time=rules.format_duration(rules.AUTO_JAIL_SECONDS),
                 )
-                text += f"\n{line}\n-# Ra tù <t:{release_at}:R>"
+                text += f"\n{line}\n-# Ra tù <t:{release_at}:R>{warning}"
         await self._announce(interaction, text, member)
 
     @app_commands.command(name="unwarn", description="🧽 [Mod] Gỡ gậy gần nhất của một người")
@@ -494,14 +624,18 @@ class Moderation(commands.Cog):
         await interaction.response.defer()
         crime = self._reason(reason)
         try:
-            release_at = await self._imprison(member, interaction.user, settings, seconds, crime)
+            release_at, warning = await self._imprison(
+                member, interaction.user, settings, seconds, crime
+            )
         except JailError as error:
             return await self._announce(interaction, f"❌ {error}", member)
         line = rules.pick_line(
             rules.JAIL_LINES, target=member.mention, time=rules.format_duration(seconds)
         )
         await self._announce(
-            interaction, f"{line}\n-# Tội danh: {crime} · Ra tù <t:{release_at}:R>", member
+            interaction,
+            f"{line}\n-# Tội danh: {crime} · Ra tù <t:{release_at}:R>{warning}",
+            member,
         )
 
     @app_commands.command(name="unjail", description="📜 [Mod] Ân xá, thả một người ra khỏi tù")
@@ -518,7 +652,7 @@ class Moderation(commands.Cog):
         await interaction.response.defer()
         try:
             async with self._locks[interaction.guild_id]:
-                await self._free(
+                _member, failed = await self._free(
                     interaction.guild, member.id, self._audit(interaction.user, "Ân xá")
                 )
         except discord.HTTPException as error:
@@ -526,9 +660,11 @@ class Moderation(commands.Cog):
             return await self._announce(
                 interaction, "❌ Discord không cho mình gỡ role Tù nhân của người này.", member
             )
-        await self._announce(
-            interaction, rules.pick_line(rules.PARDON_LINES, target=member.mention), member
-        )
+        text = rules.pick_line(rules.PARDON_LINES, target=member.mention)
+        if failed:
+            names = ", ".join(channel.mention for channel in failed[:10])
+            text += f"\n⚠️ Chưa mở lại được {names}, mình sẽ tự thử lại sau vài phút."
+        await self._announce(interaction, text, member)
 
     @app_commands.command(name="mute", description="🤐 [Mod] Cấm nói một lúc, vẫn đọc được chat")
     @app_commands.describe(

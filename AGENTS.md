@@ -235,8 +235,10 @@ test.
   out on purpose. Peto acts only on a moderator's command and the AI has no moderation tool.
 - Jailing adds one role and never removes the member's other roles. Save the inmate row before adding the
   role and delete it only after removing the role, so nobody stays locked in after a crash.
-- Administrators and the server owner cannot be jailed or muted by Discord; explicit channel allows for
-  another role beat the jail role, so report those channels instead of claiming they are hidden.
+- Administrators and the server owner cannot be jailed or muted by Discord.
+- Explicit channel allows for another role beat the jail role, so channels an inmate can still see get a
+  personal overwrite. They are detected at jail time (never hardcoded) and recorded in `moderation_locks`
+  with the previous value; releasing must restore it, retry failures, and leave other overwrites alone.
 
 ## Game notifications
 

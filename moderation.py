@@ -289,6 +289,15 @@ class ModerationStore:
                     release_at INTEGER NOT NULL,
                     PRIMARY KEY (guild_id, user_id)
                 );
+                -- Kênh Peto khóa riêng cho một tù nhân; previous là quyền xem riêng
+                -- người đó có từ trước (NULL: không có) để ra tù trả lại y như cũ.
+                CREATE TABLE IF NOT EXISTS moderation_locks (
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    previous INTEGER,
+                    PRIMARY KEY (guild_id, user_id, channel_id)
+                );
                 CREATE INDEX IF NOT EXISTS idx_moderation_inmates_release
                     ON moderation_inmates(release_at);
                 """
@@ -467,3 +476,46 @@ class ModerationStore:
                 (int(now),),
             )
             return [Inmate(**dict(row)) for row in await cursor.fetchall()]
+
+    async def inmates(self, guild_id: int) -> list[Inmate]:
+        async with self._db() as db:
+            cursor = await db.execute(
+                "SELECT * FROM moderation_inmates WHERE guild_id=?", (int(guild_id),)
+            )
+            return [Inmate(**dict(row)) for row in await cursor.fetchall()]
+
+    # Kênh khóa riêng cho từng tù nhân
+
+    async def locks(self, guild_id: int, user_id: int) -> dict[int, bool | None]:
+        async with self._db() as db:
+            cursor = await db.execute(
+                "SELECT channel_id, previous FROM moderation_locks WHERE guild_id=? AND user_id=?",
+                (int(guild_id), int(user_id)),
+            )
+            return {
+                int(row["channel_id"]): None if row["previous"] is None else bool(row["previous"])
+                for row in await cursor.fetchall()
+            }
+
+    async def add_locks(
+        self, guild_id: int, user_id: int, previous: dict[int, bool | None]
+    ) -> None:
+        async with self._db() as db:
+            # Giữ bản ghi đầu tiên: đó mới là quyền thật trước khi vào tù.
+            await db.executemany(
+                "INSERT OR IGNORE INTO moderation_locks (guild_id, user_id, channel_id, previous) "
+                "VALUES (?, ?, ?, ?)",
+                [
+                    (int(guild_id), int(user_id), int(channel_id), None if value is None else int(value))
+                    for channel_id, value in previous.items()
+                ],
+            )
+            await db.commit()
+
+    async def remove_locks(self, guild_id: int, user_id: int, channel_ids: list[int]) -> None:
+        async with self._db() as db:
+            await db.executemany(
+                "DELETE FROM moderation_locks WHERE guild_id=? AND user_id=? AND channel_id=?",
+                [(int(guild_id), int(user_id), int(channel_id)) for channel_id in channel_ids],
+            )
+            await db.commit()

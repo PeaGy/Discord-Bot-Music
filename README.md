@@ -53,7 +53,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 - Mod phát gậy (`/warn`), cấm nói (`/mute`) hoặc bỏ tù (`/jail`) bạn bè. Đủ 3 gậy là vào tù 10 phút. `/hoso` hiện thẻ lý lịch của bất kỳ ai, kèm tiền án và lý do mod đã ghi.
 - Tù nhân chỉ còn thấy kênh nhà tù và tự được thả khi hết giờ, kể cả sau khi Peto khởi động lại. Thoát server rồi vào lại vẫn phải ngồi tiếp.
 - Mở `/settings moderation` và bấm **Xây nhà tù**: Peto tạo role, kênh và ẩn các kênh khác với tù nhân. Role cũ của tù nhân được giữ nguyên.
-- Peto cần **Manage Roles**, **Manage Channels**, **Timeout Members**. Không nhốt được chủ server và người có Administrator; kênh mở riêng cho một role thì tù nhân có role đó vẫn thấy.
+- Peto cần **Manage Roles**, **Manage Channels**, **Timeout Members**. Không nhốt được chủ server và người có Administrator. Kênh mở riêng cho một role thì Peto khóa thêm cho đúng tù nhân đó và trả lại quyền cũ khi ra tù.
 - Peto chỉ phạt khi mod dùng lệnh; chat với AI không phạt hay thả được ai.
 
 ### 🖼️Danbooru

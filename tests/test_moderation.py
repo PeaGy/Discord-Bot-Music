@@ -16,7 +16,7 @@ import discord
 from PIL import Image
 
 import moderation as rules
-from commands.moderation import Moderation, leaking_channels, missing_permissions
+from commands.moderation import Moderation, can_see, missing_permissions
 from commands.settings import ModerationSettingsView, Settings, describe_jail_build
 from features.ai_chat import TOOLS
 from moderation import Inmate, ModerationStore
@@ -34,6 +34,7 @@ def http_error(cls=discord.Forbidden, status=403):
 class Role:
     def __init__(self, role_id, position):
         self.id, self.position, self.mention = role_id, position, f"<@&{role_id}>"
+        self.permissions = discord.Permissions.none()
 
     def __gt__(self, other):
         return self.position > other.position
@@ -51,6 +52,7 @@ class Channel:
         self.id, self.mention, self.fail = channel_id, f"<#{channel_id}>", fail
         self.overwrites = dict(overwrites or {})
         self.send = AsyncMock()
+        self.edits = 0
 
     @property
     def __class__(self):
@@ -61,8 +63,12 @@ class Channel:
 
     async def set_permissions(self, target, *, overwrite, reason=None):
         if self.fail:
-            raise http_error()
-        self.overwrites[target] = overwrite
+            raise self.fail if isinstance(self.fail, Exception) else http_error()
+        self.edits += 1
+        if overwrite is None:
+            self.overwrites.pop(target, None)
+        else:
+            self.overwrites[target] = overwrite
 
 
 class Category(Channel):
@@ -113,6 +119,8 @@ def make_guild():
     guild = SimpleNamespace(
         id=GUILD, name="Hội bạn 🍐", owner_id=OWNER, unavailable=False, members={}, roles={}, channels=[],
     )
+    guild.default_role = Role(GUILD, 0)
+    guild.default_role.permissions = discord.Permissions(view_channel=True)
     guild.get_member = guild.members.get
     guild.fetch_member = AsyncMock(side_effect=lambda _id: (_ for _ in ()).throw(
         http_error(discord.NotFound, 404)))
@@ -151,6 +159,8 @@ class ModerationCase(unittest.IsolatedAsyncioTestCase):
         self.guild = make_guild()
         self.bot = SimpleNamespace(
             user=SimpleNamespace(id=BOT),
+            get_user=lambda uid: None,
+            fetch_user=AsyncMock(side_effect=http_error(discord.NotFound, 404)),
             get_guild=lambda gid: self.guild if gid == GUILD else None,
         )
         self.cog = Moderation(self.bot, self.store)
@@ -448,14 +458,13 @@ class BuildJailTests(ModerationCase):
             result = await self.build()
         self.assertEqual(result.locked, 3)  # 31, 32, 34
         self.assertEqual(result.failed, [locked])
-        self.assertEqual(result.leaks, [special])
         self.assertTrue(self.jail.overwrites_for(self.role).send_messages)
         self.assertIs(self.jail.overwrites_for(self.role).view_channel, True)
         self.assertIs(self.guild.channels[0].overwrites_for(self.role).view_channel, False)
         self.assertIs(special.overwrites_for(fan).view_channel, True)
         text = describe_jail_build(result)
         self.assertIn("<#33>", text)
-        self.assertIn("<#34>", text)
+        self.assertNotIn("<#34>", text)
 
         locked.fail = False
         again = await self.cog.build_jail(self.guild, OWNER)
@@ -473,13 +482,118 @@ class BuildJailTests(ModerationCase):
         await self.cog.on_guild_channel_create(self.jail)
         self.assertIs(self.jail.overwrites_for(self.role).view_channel, True)
 
-    async def test_everyone_allow_is_not_a_leak(self):
+
+class ChannelLockTests(ModerationCase):
+    """Kênh mở riêng cho một role: khóa theo từng người, ra tù trả lại y như cũ."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.fan = Role(902, 3)
+        self.friend.roles.append(self.fan)
+        allow = discord.PermissionOverwrite(view_channel=True)
+        self.lounge = Channel(41, {self.fan: allow})
+        self.vip = Channel(42, {
+            self.friend: discord.PermissionOverwrite(view_channel=True, send_messages=False)
+        })
+        self.quiet = Channel(43, {self.friend: discord.PermissionOverwrite(send_messages=False)})
+        self.category = Category(44, {self.fan: allow})
+        self.guild.channels += [self.lounge, self.vip, self.quiet, self.category]
         await self.build()
-        everyone = Role(GUILD, 0)
-        self.guild.channels.append(
-            Channel(36, {everyone: discord.PermissionOverwrite(view_channel=True)})
-        )
-        self.assertEqual(leaking_channels(self.guild, self.role, self.jail), [])
+
+    def visible(self, member):
+        return {
+            channel.id for channel in self.guild.channels
+            if not isinstance(channel, discord.CategoryChannel)
+            and can_see(channel, member, self.role)
+        }
+
+    async def expire(self, user_id=20):
+        inmate = await self.store.inmate(GUILD, user_id)
+        await self.store.put_inmate(Inmate(GUILD, user_id, 10, "x", inmate.started_at, 1))
+
+    async def test_inmate_sees_only_the_jail_then_everything_is_put_back(self):
+        before = {c.id: dict(c.overwrites) for c in self.guild.channels}
+        self.assertEqual(self.visible(self.friend), {41, 42, self.jail.id})
+        public, _ = await self.run_command(Moderation.jail, self.mod, self.friend)
+        self.assertNotIn("vẫn thấy", public)
+        self.assertEqual(self.visible(self.friend), {self.jail.id})
+        # Người khác cùng role không bị gì, danh mục không bị đụng tới.
+        other = make_member(self.guild, 21, roles=[self.fan])
+        self.assertNotIn(other, self.lounge.overwrites)
+        self.assertEqual(self.category.overwrites, before[44])
+
+        await self.expire()
+        await Moderation(self.bot, ModerationStore(self.path)).release_due()
+        self.assertEqual({c.id: dict(c.overwrites) for c in self.guild.channels}, before)
+        self.assertEqual(await self.store.locks(GUILD, 20), {})
+
+    async def test_jailing_twice_still_restores_the_first_state(self):
+        await self.run_command(Moderation.jail, self.mod, self.friend, "10m")
+        await self.run_command(Moderation.jail, self.mod, self.friend, "1h")
+        await self.run_command(Moderation.unjail, self.mod, self.friend)
+        self.assertNotIn(self.friend, self.lounge.overwrites)
+        self.assertIs(self.vip.overwrites_for(self.friend).view_channel, True)
+        self.assertIs(self.vip.overwrites_for(self.friend).send_messages, False)
+
+    async def test_channel_peto_cannot_lock_is_reported_and_not_remembered(self):
+        self.lounge.fail = True
+        with self.assertLogs("commands.moderation", "WARNING"):
+            public, _ = await self.run_command(Moderation.jail, self.mod, self.friend)
+        self.assertIn("vẫn thấy: <#41>", public)
+        self.assertEqual(set(await self.store.locks(GUILD, 20)), {42})
+
+    async def test_uncertain_failure_is_remembered_for_release(self):
+        self.lounge.fail = http_error(discord.DiscordServerError, 500)
+        with self.assertLogs("commands.moderation", "WARNING"):
+            await self.run_command(Moderation.jail, self.mod, self.friend)
+        self.assertEqual(set(await self.store.locks(GUILD, 20)), {41, 42})
+
+    async def test_failed_unlock_is_retried_until_it_works(self):
+        await self.run_command(Moderation.jail, self.mod, self.friend, "1h")
+        self.lounge.fail = True
+        with self.assertLogs("commands.moderation", "WARNING"):
+            public, _ = await self.run_command(Moderation.unjail, self.mod, self.friend)
+        self.assertIn("Chưa mở lại được <#41>", public)
+        self.assertNotIn(self.role, self.friend.roles)
+        self.assertEqual(set(await self.store.locks(GUILD, 20)), {41})
+        # Không bị nhốt lại vì án đã hết, và lần thử sau mở được.
+        self.lounge.fail = False
+        self.cog._release_retry_at.clear()
+        await self.store.put_inmate(Inmate(GUILD, 20, 10, "x", 0, 1))
+        await self.cog.release_due()
+        self.assertNotIn(self.friend, self.lounge.overwrites)
+        self.assertIsNone(await self.store.inmate(GUILD, 20))
+
+    async def test_person_who_left_is_unlocked_and_deleted_channels_are_forgotten(self):
+        await self.run_command(Moderation.jail, self.mod, self.friend)
+        self.guild.members.pop(20)
+        self.guild.channels.remove(self.vip)
+        self.bot.fetch_user = AsyncMock(return_value=self.friend)
+        await self.expire()
+        await self.cog.release_due()
+        self.assertNotIn(self.friend, self.lounge.overwrites)
+        self.assertEqual(await self.store.locks(GUILD, 20), {})
+        self.assertIsNone(await self.store.inmate(GUILD, 20))
+
+    async def test_new_role_or_channel_does_not_open_the_cell(self):
+        plain = make_member(self.guild, 22)
+        await self.run_command(Moderation.jail, self.mod, plain)
+        self.assertEqual(self.visible(plain), {self.jail.id})
+        before = SimpleNamespace(roles=list(plain.roles))
+        plain.roles.append(self.fan)
+        self.assertEqual(self.visible(plain), {41, self.jail.id})
+        await self.cog.on_member_update(before, plain)
+        self.assertEqual(self.visible(plain), {self.jail.id})
+
+        fresh = Channel(45, {self.fan: discord.PermissionOverwrite(view_channel=True)})
+        fresh.guild = self.guild
+        self.guild.channels.append(fresh)
+        await self.cog.on_guild_channel_create(fresh)
+        self.assertEqual(self.visible(plain), {self.jail.id})
+
+    async def test_free_people_are_left_alone(self):
+        await self.cog.on_member_update(SimpleNamespace(roles=[]), self.friend)
+        self.assertEqual((self.lounge.edits, self.vip.edits), (1, 1))  # chỉ lúc xây nhà tù
 
 
 class MuteTests(ModerationCase):
