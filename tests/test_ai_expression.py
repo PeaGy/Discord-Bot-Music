@@ -219,6 +219,17 @@ class ExpressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ít phút trước", sent["instructions"])
         self.assertIn("input_image", str(sent["input_data"]))
 
+    async def test_empty_reply_is_asked_again_once(self):
+        tool_call = SimpleNamespace(output_text="", output=[{"type": "function_call", "name": "skip_music", "arguments": "{}", "call_id": "1"}])
+        for replies, calls in (([reply(""), reply("yo")], 2), ([reply(""), reply("")], 2), ([reply("yo")], 1), ([tool_call], 1)):
+            chat = GrokChat.__new__(GrokChat)
+            chat._prepare_client = AsyncMock()
+            create = AsyncMock(side_effect=replies)
+            chat.client = SimpleNamespace(responses=SimpleNamespace(create=create))
+            with self.subTest(calls=calls, first=replies[0].output_text):
+                self.assertIs(await chat._create_response(instructions="s", input_data="q"), replies[-1])
+                self.assertEqual(create.await_count, calls)
+
     def test_peto_is_a_pear(self):
         self.assertIn("một quả lê. Không có tuổi", SYSTEM_PROMPT)
 

@@ -2796,22 +2796,35 @@ class GrokChat(commands.Cog):
                 logger.warning("xAI timeout sau %.0fs — thử lại 1 lần", timeout_seconds)
                 return await send_once()
 
-        try:
+        async def send_until_answered():
+            response = await send_with_timeout_retry()
+            if self._response_text(response) or self._extract_tool_calls(response):
+                return response
+            # Hiếm khi Grok xong lượt mà không viết gì; hỏi lại một lần thường là có.
+            logger.warning(
+                "Grok trả về rỗng (status=%s, incomplete=%s, output=%s) — hỏi lại 1 lần",
+                _field(response, "status"),
+                _field(_field(response, "incomplete_details"), "reason"),
+                [_field(item, "type") for item in _field(response, "output") or []],
+            )
             return await send_with_timeout_retry()
+
+        try:
+            return await send_until_answered()
         except AuthenticationError:
             if not retry_auth:
                 raise
             logger.warning("xAI 401 — thử refresh OAuth rồi gọi lại 1 lần")
             await self.oauth.get_access_token(force_refresh=True)
             await self._prepare_client()
-            return await send_with_timeout_retry()
+            return await send_until_answered()
         except APIStatusError as e:
             # Một số phiên bản SDK ném APIStatusError cho 401
             if retry_auth and getattr(e, "status_code", None) == 401:
                 logger.warning("xAI HTTP 401 — thử refresh OAuth rồi gọi lại 1 lần")
                 await self.oauth.get_access_token(force_refresh=True)
                 await self._prepare_client()
-                return await send_with_timeout_retry()
+                return await send_until_answered()
             raise
 
     async def cog_load(self):
@@ -3565,8 +3578,11 @@ class GrokChat(commands.Cog):
                 "\nCó ảnh đầu vào từ tin nhắn hoặc trang liên kết — hãy nhìn ảnh "
                 "và phản hồi tự nhiên theo nội dung ảnh (không cần nói là bạn "
                 "đang dùng vision API). Người ta chỉ khoe ảnh chứ không hỏi gì thì "
-                "phản ứng như bạn bè xem meme: bắt đúng một chi tiết đáng cười hay "
-                "đáng nói nhất, trích vài chữ trong ảnh nếu hay, đừng tả lại cả ảnh."
+                "phản ứng như bạn bè xem meme. Trước hết phải hiểu nó buồn cười ở đâu: "
+                "nhiều meme có cú chốt ngầm ở dòng cuối hay câu reply, thường là mỉa. "
+                "Rồi đáp một câu như người đã hiểu và cười chung: hùa theo, nối thêm "
+                "một ý, hoặc trích đúng vài chữ đắt nhất. Người gửi cũng đọc rồi nên "
+                "đừng tả lại cả ảnh, đừng kể từng dòng hay giải thích câu đùa."
             )
         if has_source_image:
             system_prompt += (
