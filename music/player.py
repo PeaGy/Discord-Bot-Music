@@ -39,6 +39,7 @@ from ytdlp_support import (
     audio_fallback_timeout_seconds,
     extract_info_with_retry,
     is_transient_ytdlp_error,
+    is_youtube_proxy_offline,
     should_use_long_audio_temp,
     youtube_ydl_options,
 )
@@ -506,8 +507,13 @@ async def _try_audio_fallback(
         song["fallback_url"] = result["webpage_url"]
         song["fallback_locator"] = locator
         song["stream_only"] = True
-        if not song.get("duration") and result.get("duration"):
-            song["duration"] = result["duration"]
+        if not song.get("duration"):
+            # Chỉ có từ khóa người dùng gõ: hiện đúng tên bản đang phát.
+            if str(song.get("author") or "").casefold() in {"", "unknown"} and result.get("title"):
+                song["title"] = result["title"]
+                song["author"] = result.get("artist") or "Unknown"
+            if result.get("duration"):
+                song["duration"] = result["duration"]
         logger.info(
             "Dùng %s fallback, đã đọc được audio cho %r: %s",
             fallback_source.capitalize(), song.get("title"), result["webpage_url"],
@@ -682,6 +688,8 @@ async def play_song_by_query(
         )
         if not vc.is_playing() and not vc.is_paused():
             await start_idle_timer(vc, channel=text_channel)
+        if is_youtube_proxy_offline(error):
+            return {"ok": False, "reason": "Peto chưa vào được YouTube lúc này, thử gõ tên bài thay cho link"}
         return {"ok": False, "reason": "Không lấy được thông tin bài hát"}
 
     state = get_guild_state(guild)
@@ -754,8 +762,12 @@ async def _notify_playback_start_failure(channel, state, song, *, has_next):
 
 
 async def _notify_source_skip(channel, state, song, error, *, loading_message=None):
-    reason = ("Không tìm thấy bài này trên YouTube." if isinstance(error, YouTubeSearchEmpty)
-              else "Không lấy được nguồn phát cho bài này.")
+    if isinstance(error, YouTubeSearchEmpty):
+        reason = "Không tìm thấy bài này trên YouTube."
+    elif is_youtube_proxy_offline(error):
+        reason = "Peto chưa vào được YouTube lúc này và không thấy bản phù hợp trên SoundCloud."
+    else:
+        reason = "Không lấy được nguồn phát cho bài này."
     view = create_error_panel(song, reason=reason, has_next=bool(state.queue))
     if loading_message is not None:
         try:
@@ -1042,23 +1054,28 @@ async def _play_next_locked(
     # ==============================
     # LOADING PANEL V2 (hiện ngay trong lúc tải/cache/normalize nhạc)
     # ==============================
-    loading_msg = None
-    if cached_source is None and not is_radio and not use_direct_stream:
-        loading_view = create_loading_panel(song, long_track=use_long_temp_file)
-
+    async def show_loading_panel():
+        message = None
         existing_msg = state.now_playing_message
         try:
+            loading_view = create_loading_panel(song, long_track=use_long_temp_file)
             with phase_timer(logger, "loading-ui", guild_id=vc.guild.id, track_id=timing_track):
                 if existing_msg:
                     await edit_panel_message(existing_msg, loading_view)
-                    loading_msg = existing_msg
+                    message = existing_msg
                 else:
-                    loading_msg = await send_panel_message(channel, loading_view)
+                    message = await send_panel_message(channel, loading_view)
         except Exception as e:
             logger.debug("Không thể hiện loading panel (guild=%s): %s", vc.guild.id, e)
+        if message:
+            state.now_playing_message = message
+        return message
 
-        if loading_msg:
-            state.now_playing_message = loading_msg
+    # Discord mất khoảng nửa giây để hiện panel, nên tải nhạc luôn trong lúc đó.
+    # Mọi chỗ sửa panel phía dưới phải chờ tác vụ này xong để không ghi đè nhau.
+    loading_panel = None
+    if cached_source is None and not is_radio and not use_direct_stream:
+        loading_panel = asyncio.create_task(show_loading_panel())
 
     playback_url = _spotify_video_url(song) if is_spotify else song["url"]
     try:
@@ -1128,6 +1145,7 @@ async def _play_next_locked(
                 logger, "source-prepare", preparation_started,
                 guild_id=vc.guild.id, track_id=timing_track, outcome="error",
             )
+            loading_msg = await loading_panel if loading_panel else None
             await _notify_source_skip(channel, state, song, e, loading_message=loading_msg)
             return await _play_next_locked(bot, vc, channel, state)
 
@@ -1181,7 +1199,12 @@ async def _play_next_locked(
             vc.guild.id,
             error,
         )
+        if loading_panel:
+            await loading_panel
         return await _play_next_locked(bot, vc, channel, state)
+
+    if loading_panel:
+        await loading_panel
 
     # ==============================
     # ⚡ TÍNH NĂNG SMART PRE-CACHING

@@ -43,7 +43,9 @@ from music.urls import canonical_youtube_url
 from music.timing import phase_timer, log_phase_timing
 from ytdlp_support import (
     MUSIC_AUDIO_FORMAT,
+    YoutubeProxyOffline,
     ydl_options_for_player_client,
+    youtube_proxy_refused,
     youtube_ydl_options,
     take_youtube_download_seed,
 )
@@ -214,9 +216,12 @@ def download_raw_sync(url, raw_outtmpl):
             )
 
     last_error = None
+    offline_route = None
     total_attempts = len(attempt_specs)
     for attempt, spec in enumerate(attempt_specs, start=1):
         route_name, route_options, client = spec
+        if route_name == offline_route:
+            continue
         options = ydl_options_for_player_client(route_options, client)
         try:
             logger.info(
@@ -236,6 +241,11 @@ def download_raw_sync(url, raw_outtmpl):
             last_error = error
             prefix = raw_outtmpl.split("%", 1)[0]
             remove_download_bundle(prefix)
+            if youtube_proxy_refused(error, route_options):
+                offline_route = route_name
+                if any(item[0] != route_name for item in attempt_specs[attempt:]):
+                    continue
+                raise YoutubeProxyOffline() from error
             if attempt >= total_attempts:
                 raise
             next_spec = attempt_specs[attempt]

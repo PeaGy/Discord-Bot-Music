@@ -10,6 +10,7 @@ from ytdlp_support import (
     MUSIC_AUDIO_FORMAT,
     audio_fallback_enabled,
     extract_info_with_retry,
+    is_youtube_proxy_offline,
     is_transient_ytdlp_error,
     youtube_direct_fallback_enabled,
     youtube_ydl_options,
@@ -133,6 +134,19 @@ def get_song_info(query: str):
                 query,
             )
             return _audio_fallback_search_seed(query)
+        # A link has no words to search for, unless this server already knows the song.
+        if fallback_eligible and canonical and is_youtube_proxy_offline(error):
+            known = music_library.find_known_track_sync(canonical) or {}
+            if known.get("title"):
+                return {
+                    "title": known["title"],
+                    "author": known.get("author") or "Unknown",
+                    "duration": known.get("duration") or 0,
+                    "url": canonical,
+                    "thumbnail": known.get("thumbnail"),
+                    "source": "youtube",
+                    "youtube_metadata_failed": True,
+                }
         raise
     if info and "entries" in info:
         info = next((entry for entry in info["entries"] if entry), None)

@@ -19,7 +19,14 @@ from music.download import (
     remove_download_bundle,
     youtube_download_attempt_specs,
 )
-from ytdlp_support import MUSIC_AUDIO_FORMAT, ydl_options_for_player_client, youtube_ydl_options, youtube_ydl_routes
+from ytdlp_support import (
+    MUSIC_AUDIO_FORMAT,
+    YoutubeProxyOffline,
+    ydl_options_for_player_client,
+    youtube_proxy_refused,
+    youtube_ydl_options,
+    youtube_ydl_routes,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -197,9 +204,12 @@ async def get_long_audio_source(url, duration):
     base_options = youtube_ydl_options({})
     attempt_specs = youtube_download_attempt_specs(base_options, url)
     last_error = None
+    offline_route = None
     total_attempts = len(attempt_specs)
     for attempt, spec in enumerate(attempt_specs, start=1):
-        route_name, _, player_client = spec
+        route_name, route_options, player_client = spec
+        if route_name == offline_route:
+            continue
         filepath = None
         try:
             logger.info(
@@ -243,6 +253,11 @@ async def get_long_audio_source(url, duration):
                 player_client or "auto",
                 error,
             )
+            if await asyncio.to_thread(youtube_proxy_refused, error, route_options):
+                offline_route = route_name
+                if any(item[0] != route_name for item in attempt_specs[attempt:]):
+                    continue
+                raise YoutubeProxyOffline() from error
             if attempt < total_attempts and can_continue_download_attempt(
                 error,
                 spec,

@@ -38,6 +38,7 @@ _VERSION_MARKERS = (
     "instrumental",
     "karaoke",
     "live",
+    "mashup",
     "nightcore",
     "remix",
     "reverb",
@@ -136,6 +137,12 @@ def score_soundcloud_candidate(song: dict, candidate: dict) -> float | None:
             return None
         duration_score = max(0.0, 1.0 - duration_delta / tolerance)
     else:
+        # A bare search cannot confirm the length. Loops and compilations often reuse
+        # the exact title, so only accept them when the listener asked for one.
+        if original_duration <= 0 and candidate_duration > 600 and not re.search(
+            r"\b(?:mix|hour|hours|gio|tieng|album|playlist|set|podcast|full)\b", original_title
+        ):
+            return None
         duration_score = 0.45
 
     return 0.68 * title_score + 0.20 * author_score + 0.12 * duration_score
@@ -241,6 +248,9 @@ def _resolve_soundcloud_page(page_url: str) -> dict:
         info = next((entry for entry in info.get("entries") or [] if entry), None)
     if not info or not info.get("url"):
         raise ValueError("SoundCloud không trả về stream URL")
+    # yt-dlp ranks 30-second Go+ snippets last, so getting one means it is all there is.
+    if str(info.get("format_id") or "").endswith("preview"):
+        raise ValueError("SoundCloud chỉ có bản nghe thử")
     return {
         "stream_url": info["url"],
         "webpage_url": info.get("webpage_url") or page_url,
@@ -254,7 +264,7 @@ def _resolve_soundcloud_page(page_url: str) -> dict:
 
 def _search_soundcloud_candidates(song: dict) -> list[tuple[float, str]]:
     title = str(song.get("title") or "").strip()
-    author = str(song.get("author") or "").strip()
+    author = str(song.get("author") or "").strip() if _meaningful_author(song.get("author")) else ""
     query = " ".join(part for part in (title, author) if part)
     if not query:
         return []
@@ -436,7 +446,7 @@ def resolve_audius_fallback_sync(
         _forget_audius_track(song)
 
     title = str(song.get("title") or "").strip()
-    author = str(song.get("author") or "").strip()
+    author = str(song.get("author") or "").strip() if _meaningful_author(song.get("author")) else ""
     query = " ".join(part for part in (title, author) if part)
     if not query:
         return None

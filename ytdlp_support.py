@@ -7,8 +7,10 @@ import logging
 import math
 import os
 from pathlib import Path
+import socket
 import threading
 import time
+from urllib.parse import urlsplit
 
 from music.urls import canonical_youtube_url
 
@@ -179,7 +181,45 @@ def take_youtube_download_seed(url: str, base_options: dict) -> YoutubeDownloadS
     entry.seed.options = options
     return entry.seed
 
+class YoutubeProxyOffline(ConnectionError):
+    """The proxy YouTube traffic must use is switched off, so retrying is pointless."""
+
+    def __init__(self):
+        super().__init__("youtube proxy offline")
+
+
+def _error_chain(error: BaseException | None):
+    for _ in range(8):
+        if error is None:
+            return
+        yield error
+        error = error.__cause__ or error.__context__
+
+
+def is_youtube_proxy_offline(error: BaseException | None) -> bool:
+    return any(isinstance(item, YoutubeProxyOffline) for item in _error_chain(error))
+
+
+def youtube_proxy_refused(error: BaseException, options: dict) -> bool:
+    """Tell a switched-off proxy apart from YouTube or a flaky network. Blocking."""
+    proxy = str(options.get("proxy") or "")
+    if not proxy or not any(
+        marker in str(item).casefold()
+        for item in _error_chain(error) for marker in ("connection refused", "winerror 10061")
+    ):
+        return False
+    try:
+        address = urlsplit(proxy)
+        with socket.create_connection((address.hostname, address.port or 1080), timeout=1):
+            return False
+    except OSError:
+        return True
+    except ValueError:
+        return False
+
+
 _TRANSIENT_YTDLP_ERROR_MARKERS = (
+    "youtube proxy offline",
     "http error 403",
     "403 forbidden",
     "http error 429",
@@ -429,11 +469,14 @@ def extract_info_with_retry(
     last_error = None
     no_result = object()
     last_unusable_result = no_result
+    offline_route = None
     total_attempts = len(attempt_specs)
     for attempt, (route_name, route_options, client) in enumerate(
         attempt_specs,
         start=1,
     ):
+        if route_name == offline_route:
+            continue
         attempt_options = ydl_options_for_player_client(route_options, client)
         try:
             logger.debug(
@@ -491,6 +534,12 @@ def extract_info_with_retry(
                 )
         except Exception as error:
             last_error = error
+            if youtube_proxy_refused(error, route_options):
+                logger.warning("yt-dlp phase=metadata proxy đang tắt, không thử lại qua proxy")
+                offline_route = route_name
+                if any(spec[0] != route_name for spec in attempt_specs[attempt:]):
+                    continue
+                raise YoutubeProxyOffline() from error
             if attempt >= total_attempts:
                 if last_unusable_result is not no_result:
                     return last_unusable_result

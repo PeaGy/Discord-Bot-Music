@@ -178,6 +178,12 @@ memory into another user's context.
 - Radio is a separate direct-stream path. Do not send radio through YouTube cache,
   normalization, or long-track download logic unless the user explicitly requests
   a radio change.
+- `/play` looks the song up and prepares audio while Discord messages are still being sent; anything that
+  edits the panel must first await the pending loading panel.
+- YouTube traffic may depend on a proxy that is only on some of the time. `YoutubeProxyOffline` means the
+  proxy port refused the connection: skip further proxy attempts and go to the audio fallback. Never send
+  YouTube requests straight from the VPS instead unless `YTDLP_YOUTUBE_DIRECT_FALLBACK` allows it.
+- Use `MUSIC_AUDIO_FORMAT` for songs; plain `bestaudio/best` can select a 1080p video.
 - Keep blocking yt-dlp extraction/download work off the event loop. Clean temporary
   files on success, failure, cancellation, and expired interactions.
 
