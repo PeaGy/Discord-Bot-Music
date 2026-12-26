@@ -209,6 +209,8 @@ test.
   pear with no age, neither a human nor a self-described bot.
 - The model writes `[gif:name]` and `:emote:`; `_express` turns them into a nekos.best GIF
   and real server emotes. Keep `GIF_REACTIONS` suitable for every channel.
+- Each line of a casual reply is sent as its own message, up to four (`_as_chat_bubbles`); structured, long, or
+  sourced answers and tool results stay in one. History stores the reply as one turn.
 - Do not dump raw tool JSON or search payloads into chat. Grok should
   synthesize an answer and distinguish verified facts from uncertainty.
 - Owner-only blacklist and destructive memory commands must remain owner/admin

@@ -312,10 +312,17 @@ CONVERSATION_STYLE_PROMPT = """
 ## Cách nhắn
 Nhắn như một đứa gen Z đang online Discord, không phải viết câu trả lời.
 - Ngắn: chat thường 1 câu, cùng lắm 2-3 câu ngắn. Người ta nhắn vài chữ thì đáp vài
-  chữ. Không chia đoạn, không gạch đầu dòng, không in đậm khi đang
-  nói chuyện phiếm.
-- Thoải mái: viết thường đầu câu, bỏ dấu chấm cuối cũng được. Nói tiếng Việt bình
-  thường, chêm slang mạng nước ngoài kiểu "bro", "bruh", "nah", "ngl", "fr", "lowkey",
+  chữ. Không gạch đầu dòng, không in đậm khi đang nói chuyện phiếm.
+- Phần lớn chỉ là một tin liền mạch. Khi có thêm một ý chốt hay cú cà khịa đáng tách
+  riêng thì xuống dòng, Discord sẽ gửi mỗi dòng thành một tin. Chat thường tối đa hai
+  dòng, không để dòng trống, kể cả khi trả lời câu hỏi; chỉ bài giải, code và câu trả
+  lời nhiều bước mới được chia đoạn.
+- Khi được nhờ kể chuyện, roast, thách đấu khẩu hay diễn một màn thì được bung ra 3-4
+  dòng, mỗi dòng một nhịp 1-2 câu, dòng cuối là cú chốt. Bám vào chuyện có thật trong
+  đoạn chat, đừng bịa chuyện về người ta. Màn như vậy rất hợp thả GIF ở cuối.
+- Người ta nhắn ngôn ngữ nào thì đáp ngôn ngữ đó: tiếng Anh thì đáp tiếng Anh.
+- Thoải mái: viết thường đầu câu, bỏ dấu chấm cuối cũng được. Tiếng Việt thì nói
+  bình thường, chêm slang mạng nước ngoài kiểu "bro", "bruh", "nah", "ngl", "fr", "lowkey",
   "cooked", "crash out", "W", "L", "skill issue", "aura", "we're so back", "it's so over".
   Mỗi tin một hai chỗ, đúng nghĩa, đổi liên tục. Không dùng tiếng lóng hay teencode Việt
   như "khum", "xỉu", "z", "zậy", "ét o ét".
@@ -532,6 +539,10 @@ Peto: bro thua game xong lôi tui ra crash out 💀
 
 Người dùng: nó seen tin nhắn tao 3 ngày rồi
 Peto: it's so over 🥀
+
+Người dùng: is pineapple on pizza good
+Peto: ngl it goes hard, sweet and salty is a W combo
+italians are typing 💀
 
 Người dùng: asyncio là gì
 Peto: kiểu một đứa phục vụ nhiều bàn á 🍜 bàn này chờ món thì nó chạy qua bàn khác. trong Python, lúc một việc đang chờ mạng hay file thì event loop chuyển sang việc khác, nên bot không bị đứng hình
@@ -756,6 +767,14 @@ _CITATION_RE = re.compile(
     r"\s*\[\[(\d+)\]\]\((https?://(?:[^\s<>()]|\([^\s<>()]*\))+)\)"
 )
 MAX_SOURCE_LINKS = 3
+# Ngăn các tin chat gửi liền nhau; chỉ _express chèn vào, chỗ gửi tin tách ra.
+BUBBLE_BREAK = "\x1e"
+BUBBLE_DELAY_SECONDS = 1.0
+MAX_BUBBLES = 4
+MAX_GIF_BYTES = 9 * 1024 * 1024  # dưới giới hạn file 10 MB của Discord
+MAX_CASUAL_CHARS = 1000
+# Code, danh sách, tiêu đề, chữ đậm hay link là câu trả lời có cấu trúc, để nguyên.
+_STRUCTURED_RE = re.compile(r"`|\*\*|https?://|^\s*(?:[-*•>]|#+|-#|\d+[.)])\s", re.MULTILINE)
 _GIF_MARKER_RE = re.compile(r"\s*\[gif:\s*(\w+)\s*\]", re.IGNORECASE)
 # Nhánh đầu bỏ qua code, link và emote đã đúng dạng; nhánh sau là ":tên:".
 _EMOTE_RE = re.compile(r"```.*?```|`[^`]*`|https?://\S+|<a?:\w+:\d+>|:(\w{2,32}):", re.DOTALL)
@@ -1861,29 +1880,48 @@ class GrokChat(commands.Cog):
         return _EMOTE_RE.sub(lambda match: emotes.get(match.group(1), match.group(0)), text)
 
     @staticmethod
-    async def _fetch_reaction_gif(name: str) -> str | None:
-        """Link một GIF anime ngẫu nhiên; None khi dịch vụ lỗi, vì GIF chỉ để cho vui."""
+    async def _fetch_reaction_gif(name: str) -> discord.File | None:
+        """Một GIF anime ngẫu nhiên; None khi dịch vụ lỗi, vì GIF chỉ để cho vui.
+
+        Gửi dạng file để ảnh hiện trơn như người gửi, không bị bọc trong embed.
+        """
         import aiohttp
 
         try:
-            timeout = aiohttp.ClientTimeout(total=5)
+            timeout = aiohttp.ClientTimeout(total=8)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(f"https://nekos.best/api/v2/{name}") as response:
                     response.raise_for_status()
                     url = str((await response.json())["results"][0]["url"])
+                if not url.startswith("https://nekos.best/"):
+                    raise ValueError("GIF nằm ngoài nekos.best")
+                async with session.get(url, allow_redirects=False) as response:
+                    response.raise_for_status()
+                    data = await _read_response_limited(response, MAX_GIF_BYTES)
+            if not data.startswith(b"GIF8") or len(data) > MAX_GIF_BYTES:
+                raise ValueError("Không phải GIF hoặc quá lớn")
         except Exception as error:
             logger.warning("Không lấy được GIF %s: %s", name, type(error).__name__)
             return None
-        return url if url.startswith("https://nekos.best/") else None
+        return discord.File(io.BytesIO(data), filename=f"{name}.gif")
 
-    async def _express(self, text: str, guild) -> tuple[str, discord.Embed | None]:
-        """Đổi ``:tên:`` thành emote của server và ``[gif:tên]`` thành GIF thật."""
+    @staticmethod
+    def _as_chat_bubbles(text: str) -> str:
+        """Mỗi dòng của câu chat thành một tin; quá nhiều dòng thì gộp lại, bỏ dòng trống."""
+        if len(text) > MAX_CASUAL_CHARS or _STRUCTURED_RE.search(text):
+            return text
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        return (BUBBLE_BREAK if len(lines) <= MAX_BUBBLES else "\n").join(lines)
+
+    async def _express(self, text: str, guild) -> tuple[str, discord.File | None]:
+        """Đổi ký hiệu GIF, emote và nhịp nhiều tin thành thứ Discord hiện được."""
         names = [name.casefold() for name in _GIF_MARKER_RE.findall(text)]
-        text = self._with_emotes(_GIF_MARKER_RE.sub("", text).strip(), guild)
+        text = self._as_chat_bubbles(_GIF_MARKER_RE.sub("", text).strip())
+        text = self._with_emotes(text, guild)
         name = next((name for name in names if name in GIF_REACTIONS), None)
-        url = await self._fetch_reaction_gif(name) if name else None
-        if url:
-            return text, discord.Embed().set_image(url=url)
+        gif = await self._fetch_reaction_gif(name) if name else None
+        if gif:
+            return text, gif
         # Tin chỉ có GIF mà không lấy được thì vẫn phải có gì đó để gửi.
         return text or "(・_・;)", None
 
@@ -3273,7 +3311,10 @@ class GrokChat(commands.Cog):
             )
 
         if reply_text or reply_embed or reply_files:
-            content_chunks = _split_for_discord(reply_text) if reply_text else [None]
+            bubbles = reply_text.split(BUBBLE_BREAK) if reply_text else []
+            content_chunks = [
+                chunk for bubble in bubbles for chunk in _split_for_discord(bubble)
+            ] or [None]
             embeds: list[discord.Embed] = []
             if isinstance(reply_embed, list):
                 # Khối gửi bên dưới sẽ tự chia thành nhiều message, mỗi message
@@ -3313,6 +3354,8 @@ class GrokChat(commands.Cog):
             if current_group:
                 embed_groups.append(current_group)
             total_messages = max(len(content_chunks), len(embed_groups), 1)
+            # GIF đi cùng tin cuối của một loạt tin chat.
+            files_index = total_messages - 1 if len(bubbles) > 1 else 0
 
             for index in range(total_messages):
                 chunk = content_chunks[index] if index < len(content_chunks) else None
@@ -3327,6 +3370,7 @@ class GrokChat(commands.Cog):
                 }
                 if index == 0:
                     send_kwargs["mention_author"] = False
+                if index == files_index:
                     attachment_slots = 9 if long_response_file is not None else 10
                     outgoing_files = list(reply_files or [])[:attachment_slots]
                     if long_response_file is not None:
@@ -3339,6 +3383,9 @@ class GrokChat(commands.Cog):
                 if index == 0:
                     sent_message = await message.reply(**send_kwargs)
                 else:
+                    if len(bubbles) > 1:
+                        async with message.channel.typing():
+                            await asyncio.sleep(BUBBLE_DELAY_SECONDS)
                     sent_message = await message.channel.send(**send_kwargs)
                 if sent_message is not None:
                     try:
@@ -3852,7 +3899,8 @@ class GrokChat(commands.Cog):
 
         # Lịch sử giữ ký hiệu gốc để lượt sau model viết lại đúng dạng.
         if reply and not tool_calls:
-            reply, embed = await self._express(reply, message.guild)
+            reply, gif = await self._express(reply, message.guild)
+            files = [gif] if gif else None
         return reply, embed, files
 
     async def _refresh_memory(self, user_id: int) -> None:
