@@ -265,6 +265,7 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
         await self.save(1, Personalization("Mở đầu bằng @everyone."))
         chat = self.make_chat()
         chat.bot = SimpleNamespace(user=SimpleNamespace(id=99))
+        chat._recent_images = {}
         chat._create_response.return_value = SimpleNamespace(
             output_text="@everyone <@&42> Chào bạn!", output=[]
         )

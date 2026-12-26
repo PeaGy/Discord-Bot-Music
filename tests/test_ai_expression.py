@@ -1,6 +1,7 @@
 """Peto's chat voice: real server emotes and reaction GIFs instead of raw markers."""
 
 import io
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -178,6 +179,45 @@ class ExpressionTests(unittest.IsolatedAsyncioTestCase):
         with memory_off():
             await chat._ask_grok(message(), "roast mình đi", policy=GuildAIPolicy(1, memory_enabled=False))
         self.assertGreaterEqual(chat._create_response.await_args.kwargs["max_output_tokens"], 3000)
+
+    async def follow_up(self, chat, text, *, image=False, user_id=2):
+        sent = make_message(chat, text)
+        sent.author.id = user_id
+        sent.attachments = [SimpleNamespace(id=1, url="https://cdn/a.png", filename="a.png", content_type="image/png")] if image else []
+        chat._attachment_to_input_image = AsyncMock(return_value={"type": "input_image", "image_url": "data:x"})
+        chat._ask_grok = AsyncMock(return_value=("ok", None, None))
+        with (
+            patch("features.ai_chat.user_memory.is_ai_blacklisted", AsyncMock(return_value=False)),
+            patch("features.ai_chat.user_memory.record_bot_response_provenance", AsyncMock()),
+        ):
+            await chat._handle_ai_message(sent, policy=GuildAIPolicy(guild_id=1))
+        args = chat._ask_grok.await_args.kwargs
+        return len(args["image_parts"]), args["images_are_recent"]
+
+    async def test_follow_up_question_still_sees_the_picture(self):
+        chat = make_full_chat()
+        chat._collect_link_context = AsyncMock(return_value=("", []))
+        chat._has_ai_capability_access = AsyncMock(return_value=True)
+        self.assertEqual(await self.follow_up(chat, "coi nè", image=True), (1, False))
+        self.assertEqual(await self.follow_up(chat, "hửm nó như nào", user_id=3), (0, False))
+        self.assertEqual(await self.follow_up(chat, "hửm nó như nào"), (1, True))
+        for _ in range(4):
+            await self.follow_up(chat, "rồi sao")
+        self.assertEqual(await self.follow_up(chat, "rồi sao"), (0, False))
+        await self.follow_up(chat, "coi nè", image=True)
+        with patch("features.ai_chat.time.monotonic", return_value=time.monotonic() + 601):
+            self.assertEqual(await self.follow_up(chat, "hửm"), (0, False))
+
+    async def test_recalled_picture_is_not_recorded_as_newly_sent(self):
+        chat = make_chat()
+        with memory_off():
+            await chat._ask_grok(
+                message(), "hửm nó như nào", image_parts=[{"type": "input_image", "image_url": "data:image/png;base64,AA=="}],
+                policy=GuildAIPolicy(1, memory_enabled=False), images_are_recent=True,
+            )
+        sent = chat._create_response.await_args.kwargs
+        self.assertIn("ít phút trước", sent["instructions"])
+        self.assertIn("input_image", str(sent["input_data"]))
 
     def test_peto_is_a_pear(self):
         self.assertIn("một quả lê. Không có tuổi", SYSTEM_PROMPT)

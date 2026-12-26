@@ -160,6 +160,9 @@ MEMORY_RECALL_CONTEXT_CHARS = 14_000
 # request không quá nặng.
 MAX_IMAGES_PER_MESSAGE = int(os.getenv("XAI_MAX_IMAGES", "6"))
 MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MiB — giới hạn xAI
+# Lịch sử chỉ ghi "[đã gửi 1 ảnh]", nên câu hỏi nối tiếp cần được gửi lại ảnh.
+RECENT_IMAGE_SECONDS = 10 * 60
+RECENT_IMAGE_FOLLOW_UPS = 5
 IMAGE_DETAIL = os.getenv("XAI_IMAGE_DETAIL", "auto")  # auto | low | high
 VIDEO_MAX_BYTES = max(1, int(os.getenv("XAI_VIDEO_MAX_MIB", "50"))) * 1024 * 1024
 VIDEO_MAX_SECONDS = max(5, int(os.getenv("XAI_VIDEO_MAX_SECONDS", "120")))
@@ -861,6 +864,8 @@ class GrokChat(commands.Cog):
         # Chặn hai tác vụ ghi nhớ của cùng một user chạy chồng lên nhau khi họ chat
         # nhanh ở nhiều server.
         self._memory_locks: dict[int, asyncio.Lock] = {}
+        # (kênh, người) → (hết hạn, số lượt còn lại, ảnh). Chỉ giữ địa chỉ ảnh trong RAM.
+        self._recent_images: dict[tuple[int, int], tuple[float, int, list]] = {}
         self._video_semaphore = asyncio.Semaphore(2)
         self.ai_settings = GuildAISettingsStore()
         self.ai_admission = AIAdmissionController()
@@ -1710,6 +1715,25 @@ class GrokChat(commands.Cog):
                 skipped,
             )
         return parts
+
+    def _remember_images(self, message: discord.Message, images: list) -> None:
+        now = time.monotonic()
+        self._recent_images = {
+            key: entry for key, entry in self._recent_images.items() if entry[0] > now
+        }
+        self._recent_images[(message.channel.id, message.author.id)] = (
+            now + RECENT_IMAGE_SECONDS, RECENT_IMAGE_FOLLOW_UPS, images[:MAX_IMAGES_PER_MESSAGE],
+        )
+
+    async def _recall_image_parts(self, message: discord.Message) -> list[dict]:
+        """Ảnh chính người này vừa gửi trong kênh, cho câu hỏi nối tiếp không kèm ảnh."""
+        key = (message.channel.id, message.author.id)
+        expires, turns, images = self._recent_images.pop(key, (0.0, 0, []))
+        if turns <= 0 or expires <= time.monotonic():
+            return []
+        self._recent_images[key] = (expires, turns - 1, images)
+        parts = [await self._attachment_to_input_image(image) for image in images]
+        return [part for part in parts if part]
 
     async def _get_edit_source_data_url(
         self,
@@ -3242,6 +3266,9 @@ class GrokChat(commands.Cog):
 
         # Thu thập ảnh/video trước để chọn default text khi user chỉ gửi media.
         image_parts = await self._collect_image_parts(message, reply_chain)
+        images_are_recent = False
+        if candidate_images:
+            self._remember_images(message, candidate_images)
         video_context = ""
         video_attachments = await self._iter_video_attachments(message, reply_chain)
         direct_video = any(
@@ -3310,6 +3337,15 @@ class GrokChat(commands.Cog):
             image_parts = [*image_parts, *link_images][:MAX_IMAGES_PER_MESSAGE]
 
         async with message.channel.typing():
+            if (
+                not (image_parts or link_context or video_context)
+                and (message.channel.id, message.author.id) in self._recent_images
+                and await self._has_ai_capability_access(
+                    message, policy, "image_read", role_capability="image"
+                )
+            ):
+                image_parts = await self._recall_image_parts(message)
+                images_are_recent = bool(image_parts)
             reply_text, reply_embed, reply_files = await self._ask_grok(
                 message,
                 clean_text,
@@ -3320,6 +3356,7 @@ class GrokChat(commands.Cog):
                 video_context=video_context,
                 reply_chain=reply_chain,
                 policy=policy,
+                images_are_recent=images_are_recent,
             )
 
         if reply_text or reply_embed or reply_files:
@@ -3449,6 +3486,7 @@ class GrokChat(commands.Cog):
         video_context: str = "",
         reply_chain: list[discord.Message] | None = None,
         policy: GuildAIPolicy | None = None,
+        images_are_recent: bool = False,
     ) -> tuple[
         str,
         discord.Embed | list[discord.Embed] | None,
@@ -3516,7 +3554,13 @@ class GrokChat(commands.Cog):
             f"Người đang nhắn tin với bạn tên là: {message.author.display_name}."
         )
         system_prompt += "\n\n" + self._expression_prompt(message.guild)
-        if image_parts:
+        if images_are_recent:
+            system_prompt += (
+                "\nẢnh kèm theo là ảnh chính người này gửi ít phút trước, không phải ảnh "
+                "mới. Dùng nó khi câu này hỏi hay nói tiếp về ảnh; họ đã chuyển chuyện "
+                "khác thì đừng nhắc tới."
+            )
+        elif image_parts:
             system_prompt += (
                 "\nCó ảnh đầu vào từ tin nhắn hoặc trang liên kết — hãy nhìn ảnh "
                 "và phản hồi tự nhiên theo nội dung ảnh (không cần nói là bạn "
@@ -3771,7 +3815,7 @@ class GrokChat(commands.Cog):
                 f"{user_text}\n[đã gửi 1 video ngắn; Peto đã đọc khung hình "
                 "và lời thoại nếu có]"
             ).strip()
-        elif image_parts:
+        elif image_parts and not images_are_recent:
             n = sum(1 for part in image_parts if part.get("type") == "input_image")
             tag = f"[đã gửi {n} ảnh]" if n > 1 else "[đã gửi 1 ảnh]"
             history_user_text = f"{user_text}\n{tag}".strip()

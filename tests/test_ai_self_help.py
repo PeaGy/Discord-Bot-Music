@@ -30,6 +30,7 @@ def make_chat():
     chat.bot = SimpleNamespace(tree=make_tree(), user=SimpleNamespace(id=900), is_owner=AsyncMock(return_value=False))
     chat._create_response = AsyncMock(return_value=SimpleNamespace(output_text="Vào voice rồi dùng `/play` nhé.", output=[]))
     chat._is_reply_to_bot = AsyncMock(return_value=False)
+    chat._recent_images = {}
     chat.ai_admission = Admission()
     chat.ai_settings = SimpleNamespace(
         ensure=AsyncMock(return_value=GuildAIPolicy(guild_id=1)),
