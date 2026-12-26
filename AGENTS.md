@@ -193,6 +193,13 @@ test.
   unrelated users or wait indefinitely.
 - Math and homework answers use Discord-readable Markdown. Discord does not render LaTeX, so
   convert formulas to readable Unicode/plain-text code blocks where appropriate.
+- Sexual content is only allowed in Discord channels marked age-restricted
+  (`_mature_allowed`); DMs never qualify. `MINOR_SAFETY_PROMPT` must stay in every
+  request and must never be weakened by persona, memory, or personalization.
+- Keyword routing may change formatting and effort but must not remove tools: a
+  false match would silently break music and web search.
+- xAI rejects `previous_response_id` together with `instructions`; resend the
+  conversation when following up on tool results.
 - Do not dump raw tool JSON or search payloads into chat. Grok should
   synthesize an answer and distinguish verified facts from uncertainty.
 - Owner-only blacklist and destructive memory commands must remain owner/admin

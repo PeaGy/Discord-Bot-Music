@@ -134,10 +134,9 @@ class LimbusQuestionFallsBackToOrdinaryChatTests(unittest.IsolatedAsyncioTestCas
     async def test_model_chosen_web_search_still_answers(self):
         chat = self.make_chat()
         answer = await chat._handle_search_tool(
-            None,
             _ToolCall("search_web", {"query": "limbus rupture"}, ""),
             "system",
-            user_text="Rupture trong Limbus hoạt động thế nào?",
+            input_messages=[{"role": "user", "content": "Rupture trong Limbus hoạt động thế nào?"}],
         )
         chat._search_web.assert_awaited_once_with("limbus rupture")
         self.assertEqual(answer, "Trả lời từ web.")
@@ -149,10 +148,9 @@ class LimbusQuestionFallsBackToOrdinaryChatTests(unittest.IsolatedAsyncioTestCas
         for call_id in ("", "call-1"):
             with self.subTest(call_id=call_id):
                 answer = await chat._handle_search_tool(
-                    SimpleNamespace(id="response-1"),
                     _ToolCall("search_web", {"query": "limbus"}, call_id),
                     "system",
-                    user_text="Limbus?",
+                    input_messages=[{"role": "user", "content": "Limbus?"}],
                 )
                 self.assertIn("gặp lỗi khi tổng hợp", answer)
                 self.assertNotIn("RAW_PAYLOAD_SENTINEL", answer)

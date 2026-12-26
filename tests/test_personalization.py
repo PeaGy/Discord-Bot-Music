@@ -235,7 +235,8 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
             self.message(1, 10), "cậu ta nói gì thế",
             reply_context="- Ducky (user_id=2): 食べたい",
         )
-        self.assertIn("食べたい", chat._handle_search_tool.await_args.args[2])
+        input_messages = chat._handle_search_tool.await_args.kwargs["input_messages"]
+        self.assertIn("食べたい", input_messages[-1]["content"])
 
     async def test_anonymous_or_disabled_memory_never_loads_preference(self):
         await self.save(1, PREFERENCE)
@@ -300,8 +301,9 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
         chat = self.make_chat()
         chat._search_web = AsyncMock(return_value="Dữ liệu tra cứu")
         await chat._handle_search_tool(
-            None, _ToolCall("search_web", {"query": "truy vấn"}, "1"), "Quy tắc Peto",
-            user_text="Câu hỏi của mình", personalization=PREFERENCE.instructions,
+            _ToolCall("search_web", {"query": "truy vấn"}, "1"), "Quy tắc Peto",
+            input_messages=[{"role": "user", "content": "Câu hỏi của mình"}],
+            personalization=PREFERENCE.instructions,
         )
         chat._search_web.assert_awaited_once_with("truy vấn")
         args = chat._create_response.await_args.kwargs

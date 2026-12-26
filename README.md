@@ -34,6 +34,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 - Khi Chat AI đang bật: nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
 - Hỗ trợ tìm thông tin trên web, đọc link, ảnh và video ngắn tối đa 2 phút; tạo/sửa ảnh khi được yêu cầu.
 - Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
+- Đùa và roleplay 18+ chỉ có trong kênh đã bật giới hạn độ tuổi (Age-Restricted) của Discord; DM và kênh thường thì không. Không bao giờ có nội dung tình dục liên quan tới người dưới 18 tuổi.
 
 ### 🎟️Gift Code
 
