@@ -286,7 +286,8 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 - Trí nhớ dài hạn lưu từng ý riêng. Peto chỉ thêm ý mới khi chỉ ra được câu chính bạn đã nói, và chỉ bỏ ý cũ khi bạn đính chính hoặc bảo quên.
 - Lịch sử gốc trong `bot_memory.db` không tự bị cắt; chat thường chỉ gửi một cửa sổ gần cho Grok để giữ tốc độ.
 - Khi hỏi “Bot còn nhớ…?”, bot mới tìm sâu trong kho của đúng người đó bằng SQLite cục bộ.
-- Prompt giữ nguyên tính cách/nhịp trò chuyện; hướng dẫn toán và ảnh chỉ được ghép khi đúng ngữ cảnh. Console ghi token và thời gian của từng lượt xAI để theo dõi chi phí thực tế.
+- Peto nhắn ngắn, vui như một người bạn trong server, dùng emoji, kaomoji, emote riêng của server và đôi khi thả GIF anime (lấy từ nekos.best, không cần API key).
+- Tính cách nằm trong prompt lõi; hướng dẫn toán và ảnh chỉ được ghép khi đúng ngữ cảnh. Console ghi token và thời gian của từng lượt xAI để theo dõi chi phí thực tế.
 - Grok tự tìm web và đọc trang khi câu hỏi cần thông tin mới, rồi dẫn link nguồn trong câu trả lời.
 - Mọi lượt gọi Grok 4.7 đều dùng reasoning `low` để trả lời nhanh, kể cả tìm web, kỹ thuật và toán.
 - `/andanh` chỉ giữ ngữ cảnh tạm trong RAM và không đọc/ghi trí nhớ dài hạn.

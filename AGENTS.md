@@ -204,6 +204,11 @@ test.
   false match would silently break music and web search.
 - xAI rejects `previous_response_id` together with `instructions`; resend the
   conversation when following up on tool results.
+- Peto on Discord talks like a friend in the server (short, playful, emotes, kaomoji), not
+  an assistant; Peto Web covers that. Peto's character is a
+  pear with no age, neither a human nor a self-described bot.
+- The model writes `[gif:name]` and `:emote:`; `_express` turns them into a nekos.best GIF
+  and real server emotes. Keep `GIF_REACTIONS` suitable for every channel.
 - Do not dump raw tool JSON or search payloads into chat. Grok should
   synthesize an answer and distinguish verified facts from uncertainty.
 - Owner-only blacklist and destructive memory commands must remain owner/admin
