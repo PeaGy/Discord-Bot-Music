@@ -33,6 +33,15 @@ ESCAPE_PENALTY_SECONDS = 5 * 60
 ESCAPE_MAX_PENALTY_SECONDS = 2 * 3600
 _ESCAPE_WORDS = {"!đào", "!dao"}
 
+# Chép phạt: mỗi lần chép đúng được giảm án, tối đa nửa án.
+PENANCE_TEXT = "Em xin lỗi mommy Ducky, em hứa không tái phạm"
+PENANCE_COOLDOWN_SECONDS = 60
+PENANCE_REWARD_SECONDS = 60
+
+STATUS_COOLDOWN_SECONDS = 30
+STATUS_VISIBLE_SECONDS = 10
+_STATUS_WORDS = {"!án", "!an"}
+
 DISABLED_MESSAGE = (
     "❌ Moderation đang tắt trên server này. "
     "Quản trị viên (Manage Server) bật lại bằng `/settings moderation`."
@@ -159,8 +168,30 @@ def pick_line(lines: tuple[str, ...], **values: object) -> str:
     return random.choice(lines).format(**values)
 
 
-def is_escape_attempt(text: str) -> bool:
-    return unicodedata.normalize("NFC", str(text or "")).strip().casefold() in _ESCAPE_WORDS
+def _words(text: str) -> str:
+    """Chỉ giữ chữ và số: hoa thường, dấu câu, khoảng trắng thừa đều bỏ qua."""
+    text = unicodedata.normalize("NFC", str(text or "")).casefold()
+    return " ".join("".join(char if char.isalnum() else " " for char in text).split())
+
+
+def jail_action(text: str) -> str | None:
+    """Tù nhân đang làm gì: escape, status, penance, penance_wrong hay chỉ chat."""
+    command = unicodedata.normalize("NFC", str(text or "")).strip().casefold()
+    if command in _ESCAPE_WORDS:
+        return "escape"
+    if command in _STATUS_WORDS:
+        return "status"
+    words = _words(text)
+    if words == _words(PENANCE_TEXT):
+        return "penance"
+    folded = unicodedata.normalize("NFD", words)
+    folded = "".join(char for char in folded if not unicodedata.combining(char))
+    return "penance_wrong" if folded.startswith("em xin loi mommy") else None
+
+
+def penance_fits(sentence_seconds: int, reduced: int) -> bool:
+    """Giảm thêm một lần nữa có còn trong nửa án không. Án tính cả phần đã giảm."""
+    return (reduced + PENANCE_REWARD_SECONDS) * 2 <= sentence_seconds + reduced
 
 
 def escape_succeeds() -> bool:
@@ -263,6 +294,15 @@ class EscapeLog:
 
 
 @dataclass(frozen=True, slots=True)
+class PenanceLog:
+    """Các lần chép phạt được tính trong án hiện tại."""
+
+    count: int = 0
+    reduced: int = 0
+    last_at: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class RecordSummary:
     active_warnings: int
     warnings: int
@@ -341,6 +381,14 @@ class ModerationStore:
                     user_id INTEGER NOT NULL,
                     attempts INTEGER NOT NULL,
                     penalty INTEGER NOT NULL,
+                    last_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
+                );
+                CREATE TABLE IF NOT EXISTS moderation_penance (
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    count INTEGER NOT NULL,
+                    reduced INTEGER NOT NULL,
                     last_at INTEGER NOT NULL,
                     PRIMARY KEY (guild_id, user_id)
                 );
@@ -513,10 +561,21 @@ class ModerationStore:
                 "DELETE FROM moderation_inmates WHERE guild_id=? AND user_id=?",
                 (int(guild_id), int(user_id)),
             )
+            await self._forget_logs(db, guild_id, user_id)
+            await db.commit()
+
+    @staticmethod
+    async def _forget_logs(db, guild_id: int, user_id: int) -> None:
+        for table in ("moderation_escapes", "moderation_penance"):
             await db.execute(
-                "DELETE FROM moderation_escapes WHERE guild_id=? AND user_id=?",
+                f"DELETE FROM {table} WHERE guild_id=? AND user_id=?",
                 (int(guild_id), int(user_id)),
             )
+
+    async def reset_logs(self, guild_id: int, user_id: int) -> None:
+        """Án mới thì đếm lại số lần đào hầm và chép phạt."""
+        async with self._db() as db:
+            await self._forget_logs(db, guild_id, user_id)
             await db.commit()
 
     async def due_inmates(self, now: int) -> list[Inmate]:
@@ -550,6 +609,25 @@ class ModerationStore:
                 "INSERT OR REPLACE INTO moderation_escapes "
                 "(guild_id, user_id, attempts, penalty, last_at) VALUES (?, ?, ?, ?, ?)",
                 (int(guild_id), int(user_id), log.attempts, log.penalty, log.last_at),
+            )
+            await db.commit()
+
+    async def penance_log(self, guild_id: int, user_id: int) -> PenanceLog:
+        async with self._db() as db:
+            cursor = await db.execute(
+                "SELECT count, reduced, last_at FROM moderation_penance "
+                "WHERE guild_id=? AND user_id=?",
+                (int(guild_id), int(user_id)),
+            )
+            row = await cursor.fetchone()
+            return PenanceLog(**dict(row)) if row else PenanceLog()
+
+    async def save_penance_log(self, guild_id: int, user_id: int, log: PenanceLog) -> None:
+        async with self._db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO moderation_penance "
+                "(guild_id, user_id, count, reduced, last_at) VALUES (?, ?, ?, ?, ?)",
+                (int(guild_id), int(user_id), log.count, log.reduced, log.last_at),
             )
             await db.commit()
 

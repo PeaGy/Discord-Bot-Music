@@ -240,8 +240,8 @@ test.
   personal overwrite. They are detected at jail time (never hardcoded) and recorded in `moderation_locks`
   with the previous value; releasing must restore it, retry failures, and leave other overwrites alone.
 - Peto posts in the jail but ignores inmates: `GrokChat._is_jailed` drops their mentions silently, and the
-  jail role cannot use application commands there. `!đào` (escape: fixed 2%, public result) is therefore a plain
-  message read by the cog, not a slash command. Visitors can read the jail but not talk.
+  jail role cannot use application commands there. `!đào` (escape: fixed 2%, public result),
+  `!án` (status, self-deleting) and the copied penance line are therefore plain messages read by the cog. Visitors can read the jail but not talk.
 
 ## Game notifications
 

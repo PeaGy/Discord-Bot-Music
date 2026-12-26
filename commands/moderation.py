@@ -16,7 +16,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import moderation as rules
-from moderation import EscapeLog, Inmate, ModerationSettings, ModerationStore
+from moderation import EscapeLog, Inmate, ModerationSettings, ModerationStore, PenanceLog
 from record_card import MAX_ROWS, CardData, CardRow, render_card
 
 
@@ -24,6 +24,18 @@ logger = logging.getLogger(__name__)
 
 JAIL_ROLE_NAME = "Tù nhân"
 JAIL_CHANNEL_NAME = "nhà-tù"
+JAIL_TOPIC = (
+    f"!đào để vượt ngục: {rules.ESCAPE_CHANCE:.0%} thoát ngay, bị tóm thì cộng "
+    f"{rules.format_duration(rules.ESCAPE_PENALTY_SECONDS)}. | "
+    f"Chép \"{rules.PENANCE_TEXT}\" để giảm "
+    f"{rules.format_duration(rules.PENANCE_REWARD_SECONDS)}, tối đa nửa án. | "
+    "!án để xem còn bao lâu. | Mỗi phút đào và chép được 1 lần."
+)
+# Chủ đề Peto từng tự ghi; chỉ thay những câu này, không đụng câu admin tự viết.
+OLD_JAIL_TOPICS = {
+    "Nơi bóc lịch. Ra vào do mod quyết định.",
+    "Gõ !đào (hoặc !dao) để vượt ngục: 2% thoát ngay, bị tóm thì cộng 5 phút. Mỗi phút đào được 1 lần.",
+}
 RELEASE_CHECK_SECONDS = 15
 RELEASE_RETRY_SECONDS = 300
 CHANNEL_EDITS_AT_ONCE = 5
@@ -110,6 +122,7 @@ class Moderation(commands.Cog):
         self._locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._build_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._release_retry_at: dict[tuple[int, int], float] = {}
+        self._status_ready_at: dict[tuple[int, int], float] = {}
 
     async def cog_load(self) -> None:
         await self.store.init()
@@ -245,8 +258,7 @@ class Moderation(commands.Cog):
             self._release_retry_at.pop((guild.id, target.id), None)
             await self.store.add_case(guild.id, target.id, actor.id, "jail", reason, seconds)
             if not extend:
-                # Án mới thì đếm lại số lần đào hầm.
-                await self.store.save_escape_log(guild.id, target.id, EscapeLog())
+                await self.store.reset_logs(guild.id, target.id)
             still_open = await self._lock_channels(target, role, channel, guild.channels)
 
         if target.voice and guild.me.guild_permissions.move_members:
@@ -259,7 +271,9 @@ class Moderation(commands.Cog):
             f"{rules.pick_line(rules.WELCOME_LINES, target=target.mention)}\n"
             f"-# Tội danh: {reason} · Ra tù <t:{release_at}:R>\n"
             f"-# Gõ `!đào` để vượt ngục: {rules.ESCAPE_CHANCE:.0%} thoát ngay, "
-            f"bị tóm thì cộng {rules.format_duration(rules.ESCAPE_PENALTY_SECONDS)}.",
+            f"bị tóm thì cộng {rules.format_duration(rules.ESCAPE_PENALTY_SECONDS)}.\n"
+            f"-# Chép `{rules.PENANCE_TEXT}` để giảm "
+            f"{rules.format_duration(rules.PENANCE_REWARD_SECONDS)}. Gõ `!án` xem còn bao lâu.",
             target,
         )
         warning = ""
@@ -339,7 +353,9 @@ class Moderation(commands.Cog):
         await asyncio.gather(*(run(channel) for channel in channels))
         return failed
 
-    async def _say_in_jail(self, channel, text: str, target) -> None:
+    async def _say_in_jail(
+        self, channel, text: str, target, *, delete_after: float | None = None
+    ) -> None:
         if channel is None:
             return
         try:
@@ -348,6 +364,7 @@ class Moderation(commands.Cog):
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False, roles=False, users=[target] if target else False
                 ),
+                delete_after=delete_after,
             )
         except discord.HTTPException as error:
             logger.warning("Không nhắn được vào nhà tù channel=%s: %s", channel.id, error)
@@ -442,15 +459,81 @@ class Moderation(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
-        if (
-            message.guild is None
-            or message.author.bot
-            or not rules.is_escape_attempt(message.content)
-        ):
+        if message.guild is None or message.author.bot:
+            return
+        action = rules.jail_action(message.content)
+        if action is None:
             return
         settings = await self.store.settings(message.guild.id)
-        if message.channel.id == settings.jail_channel_id:
+        if message.channel.id != settings.jail_channel_id:
+            return
+        if action == "escape":
             await self._try_escape(message)
+        elif action == "status":
+            await self._show_status(message)
+        else:
+            await self._do_penance(message, correct=action == "penance")
+
+    async def _do_penance(self, message: discord.Message, *, correct: bool) -> None:
+        guild, person = message.guild, message.author
+        async with self._locks[guild.id]:
+            inmate = await self.store.inmate(guild.id, person.id)
+            now = int(time.time())
+            log = await self.store.penance_log(guild.id, person.id)
+            if not self._serving(inmate):
+                emoji = "🤨"
+            elif not correct:
+                emoji = "❌"
+            elif not rules.penance_fits(inmate.release_at - inmate.started_at, log.reduced):
+                emoji = "🔒"
+            elif now - log.last_at < rules.PENANCE_COOLDOWN_SECONDS:
+                emoji = "⏳"
+            else:
+                emoji = "✅"
+                reward = rules.PENANCE_REWARD_SECONDS
+                # Hết án thì vòng lặp thả người, chậm nhất vài giây sau.
+                await self.store.put_inmate(
+                    replace(inmate, release_at=max(now, inmate.release_at - reward))
+                )
+                await self.store.save_penance_log(
+                    guild.id, person.id, PenanceLog(log.count + 1, log.reduced + reward, now)
+                )
+        await self._react(message, emoji)
+
+    async def _show_status(self, message: discord.Message) -> None:
+        guild, person = message.guild, message.author
+        inmate = await self.store.inmate(guild.id, person.id)
+        if not self._serving(inmate):
+            return await self._react(message, "🤨")
+        key = (guild.id, person.id)
+        if self._status_ready_at.get(key, 0) > time.monotonic():
+            try:
+                await message.delete()
+            except discord.HTTPException:
+                await self._react(message, "⏳")  # Thiếu quyền Manage Messages.
+            return
+        self._status_ready_at[key] = time.monotonic() + rules.STATUS_COOLDOWN_SECONDS
+        penance = await self.store.penance_log(*key)
+        escapes = await self.store.escape_log(*key)
+        parts = []
+        if penance.count:
+            parts.append(
+                f"chép phạt **{penance.count} lần** (giảm {rules.format_duration(penance.reduced)})"
+            )
+        if escapes.attempts:
+            parts.append(
+                f"vượt ngục hụt **{escapes.attempts} lần** "
+                f"(cộng {rules.format_duration(escapes.penalty)})"
+            )
+        done = ", ".join(parts) or "chưa chép phạt hay vượt ngục lần nào"
+        await self._say_in_jail(
+            message.channel,
+            f"📋 {person.mention}: {done}. Ra tù <t:{inmate.release_at}:R>.",
+            None,
+            delete_after=rules.STATUS_VISIBLE_SECONDS,
+        )
+        # Có delay thì discord.py tự bỏ qua lỗi thiếu quyền hoặc tin đã bị xóa.
+        await message.delete(delay=rules.STATUS_VISIBLE_SECONDS)
 
     async def _try_escape(self, message: discord.Message) -> None:
         guild, person = message.guild, message.author
@@ -598,7 +681,7 @@ class Moderation(commands.Cog):
                         role: inside,
                         guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True),
                     },
-                    topic="Nơi bóc lịch. Ra vào do mod quyết định.",
+                    topic=JAIL_TOPIC,
                     reason="Xây nhà tù",
                 )
                 await self.store.set_jail_channel(guild.id, channel.id, user_id)
@@ -626,6 +709,12 @@ class Moderation(commands.Cog):
                     await channel.set_permissions(
                         warden, overwrite=overwrite, reason="Nhà tù: mod được chat"
                     )
+
+            if not channel.topic or channel.topic in OLD_JAIL_TOPICS:
+                try:
+                    await channel.edit(topic=JAIL_TOPIC, reason="Hướng dẫn vượt ngục")
+                except discord.HTTPException as error:
+                    logger.warning("Không đổi được chủ đề nhà tù %s: %s", channel.id, error)
 
             result = JailBuild(role, channel)
             # Danh mục trước: kênh đang đồng bộ sẽ đi theo, đỡ phải gọi thêm.

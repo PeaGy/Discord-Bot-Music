@@ -17,7 +17,7 @@ import discord
 from PIL import Image
 
 import moderation as rules
-from commands.moderation import Moderation, can_see, missing_permissions
+from commands.moderation import JAIL_TOPIC, Moderation, can_see, missing_permissions
 from commands.settings import ModerationSettingsView, Settings, describe_jail_build
 from features.ai_chat import TOOLS
 from moderation import Inmate, ModerationStore
@@ -53,7 +53,7 @@ class Channel:
         self.id, self.mention, self.fail = channel_id, f"<#{channel_id}>", fail
         self.overwrites = dict(overwrites or {})
         self.send = AsyncMock()
-        self.edits = 0
+        self.edits, self.topic = 0, None
 
     @property
     def __class__(self):
@@ -70,6 +70,10 @@ class Channel:
             self.overwrites.pop(target, None)
         else:
             self.overwrites[target] = overwrite
+
+
+    async def edit(self, *, topic, reason=None):
+        self.topic = topic
 
 
 class Category(Channel):
@@ -530,7 +534,78 @@ class EscapeTests(ModerationCase):
 
     async def test_welcome_message_explains_the_game(self):
         await self.run_command(Moderation.jail, self.mod, self.friend)
-        self.assertIn("`!đào` để vượt ngục: 2%", self.jail.send.await_args.args[0])
+        welcome = self.jail.send.await_args.args[0]
+        for words in ("`!đào` để vượt ngục: 2%", rules.PENANCE_TEXT, "`!án`"):
+            self.assertIn(words, welcome)
+            self.assertIn(words.strip("`").split("`")[0], JAIL_TOPIC)
+        self.assertLessEqual(len(JAIL_TOPIC), 1024)
+
+    async def copy(self, text=rules.PENANCE_TEXT, author=None, rest=True):
+        if rest:
+            log = await self.store.penance_log(GUILD, 20)
+            await self.store.save_penance_log(GUILD, 20, replace(log, last_at=0))
+        message = await self.dig(text=text, author=author)
+        self.jail.send.assert_not_awaited()
+        return message.add_reaction.await_args.args[0]
+
+    async def test_copying_takes_a_minute_off_up_to_half_the_sentence(self):
+        start = (await self.store.inmate(GUILD, 20)).release_at
+        self.assertEqual([await self.copy() for _ in range(6)], ["✅"] * 5 + ["🔒"])
+        self.assertEqual((await self.store.inmate(GUILD, 20)).release_at, start - 300)
+        self.assertEqual((await self.store.penance_log(GUILD, 20)).count, 5)
+        # Đào hụt làm án dài ra thì được chép thêm; án mới thì đếm lại từ đầu.
+        await self.dig()
+        self.jail.send.reset_mock()
+        self.assertEqual(await self.copy(), "✅")
+        await self.run_command(Moderation.jail, self.mod, self.friend, "10m")
+        self.assertEqual(await self.store.penance_log(GUILD, 20), rules.PenanceLog())
+
+    async def test_only_correct_copies_once_a_minute_count(self):
+        self.assertEqual(await self.copy("EM XIN LỖI mommy ducky em hứa không tái phạm!!!"), "✅")
+        self.assertEqual(await self.copy(rest=False), "⏳")
+        for wrong in ("em xin loi mommy ducky em hua khong tai pham", "Em xin lỗi mommy Ducky"):
+            self.assertEqual(await self.copy(wrong), "❌")
+        self.assertEqual(await self.copy(author=self.mod), "🤨")
+        self.assertIsNone(rules.jail_action("em xin lỗi mọi người"))
+        self.assertEqual((await self.store.penance_log(GUILD, 20)).count, 1)
+
+    async def test_last_minute_copy_lets_them_out(self):
+        inmate = await self.store.inmate(GUILD, 20)
+        now = int(time.time())
+        await self.store.put_inmate(replace(inmate, started_at=now - 600, release_at=now + 30))
+        self.assertEqual(await self.copy(), "✅")
+        await self.cog.release_due()
+        self.assertNotIn(self.role, self.friend.roles)
+
+    async def status(self, author=None, **delete):
+        message = SimpleNamespace(
+            guild=self.guild, author=author or self.friend, content="!AN", channel=self.jail,
+            add_reaction=AsyncMock(), delete=AsyncMock(**delete),
+        )
+        await self.cog.on_message(message)
+        return message
+
+    async def test_status_shows_progress_then_cleans_up(self):
+        await self.dig()
+        self.jail.send.reset_mock()
+        await self.copy()
+        message = await self.status()
+        text, options = self.jail.send.await_args.args[0], self.jail.send.await_args.kwargs
+        self.assertIn("chép phạt **1 lần** (giảm 1 phút)", text)
+        self.assertIn("vượt ngục hụt **1 lần** (cộng 5 phút)", text)
+        self.assertEqual(options["delete_after"], 10)
+        message.delete.assert_awaited_once_with(delay=10)
+
+    async def test_status_spam_is_swept_away(self):
+        await self.status()
+        self.assertIn("chưa chép phạt", self.jail.send.await_args.args[0])
+        again = await self.status()
+        again.delete.assert_awaited_once_with()
+        blocked = await self.status(side_effect=http_error())
+        blocked.add_reaction.assert_awaited_once_with("⏳")
+        self.jail.send.assert_awaited_once()
+        outsider = await self.status(author=self.mod)
+        outsider.add_reaction.assert_awaited_once_with("🤨")
 
     def test_the_odds_really_are_two_percent(self):
         import random
@@ -588,6 +663,17 @@ class BuildJailTests(ModerationCase):
         self.jail.overwrites[everyone] = discord.PermissionOverwrite(send_messages=True)
         await self.cog.build_jail(self.guild, OWNER)
         self.assertIs(self.jail.overwrites_for(everyone).send_messages, True)
+
+    async def test_topic_teaches_the_escape_without_touching_a_custom_one(self):
+        await self.build()
+        for topic, expected in (
+            ("Nơi bóc lịch. Ra vào do mod quyết định.", JAIL_TOPIC), ("", JAIL_TOPIC),
+            ("Luật tù do mình viết", "Luật tù do mình viết"),
+        ):
+            with self.subTest(topic=topic):
+                self.jail.topic = topic
+                await self.cog.build_jail(self.guild, OWNER)
+                self.assertEqual(self.jail.topic, expected)
 
     async def test_new_channel_is_hidden_from_inmates(self):
         await self.build()
