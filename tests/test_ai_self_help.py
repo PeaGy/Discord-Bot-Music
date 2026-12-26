@@ -160,21 +160,16 @@ class AISelfHelpTests(unittest.IsolatedAsyncioTestCase):
         play.assert_awaited_once()
         self.assertIn("AIZO", text)
 
-    async def test_long_help_is_sent_as_complete_file_without_pings(self):
-        chat = make_chat()
-        message = make_message(chat, "Làm sao mở nhạc?")
-        content = "Hướng dẫn sử dụng Peto.\n" * 500
-        recorded = {}
-
-        async def record(*args, **kwargs):
-            recorded["bytes"] = kwargs["file"].fp.getvalue()
-            recorded["mentions"] = kwargs["allowed_mentions"]
-
-        message.reply.side_effect = record
-        await chat._send_public_help(message, content)
-        message.reply.assert_awaited_once()
-        self.assertEqual(recorded["bytes"].decode("utf-8-sig"), content)
-        self.assertFalse(recorded["mentions"].users)
+    async def test_long_help_is_sent_as_messages_without_pings(self):
+        answer = "@everyone hướng dẫn " * 400
+        message = SimpleNamespace(id=7, channel=SimpleNamespace(id=3), reply=AsyncMock())
+        await GrokChat._send_public_help(message, answer)
+        calls = message.reply.await_args_list
+        self.assertGreater(len(calls), 3)
+        self.assertEqual(" ".join(call.args[0] for call in calls).split(), answer.split())
+        for call in calls:
+            self.assertNotIn("file", call.kwargs)
+            self.assertFalse(call.kwargs["allowed_mentions"].everyone)
 
 
 if __name__ == "__main__":

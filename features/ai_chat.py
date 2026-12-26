@@ -57,7 +57,6 @@ PERSONALIZATION_RULES = (
 # Discord giới hạn cứng 2000 ký tự/tin nhắn. Câu trả lời dài được chia ở ranh
 # giới đoạn/dòng và tự đóng-mở lại code block để không làm mất nội dung.
 DISCORD_MSG_LIMIT = 2000
-MAX_INLINE_RESPONSE_MESSAGES = 3
 
 
 def _find_discord_split(text: str, available: int) -> int:
@@ -3323,20 +3322,6 @@ class GrokChat(commands.Cog):
             elif reply_embed is not None:
                 embeds = [reply_embed]
 
-            long_response_file = None
-            # Loạt tin chat vốn ngắn; chỉ câu trả lời dài thật mới thành file.
-            if len(bubbles) == 1 and len(content_chunks) > MAX_INLINE_RESPONSE_MESSAGES:
-                # UTF-8 BOM giúp các trình đọc file đơn giản trên điện thoại và
-                # Windows nhận đúng tiếng Việt mà không cần chọn encoding.
-                long_response_file = discord.File(
-                    io.BytesIO(reply_text.encode("utf-8-sig")),
-                    filename="peto-tra-loi.txt",
-                )
-                content_chunks = [
-                    "📄 Câu trả lời này khá dài nên Peto gửi toàn bộ nội dung "
-                    "trong file `.txt` để dễ đọc trên điện thoại."
-                ]
-
             sent_message = None
             # Discord giới hạn tổng text embed mỗi message nên chia nhóm nhỏ;
             # text thường chỉ nằm ở nhóm đầu.
@@ -3371,13 +3356,8 @@ class GrokChat(commands.Cog):
                 }
                 if index == 0:
                     send_kwargs["mention_author"] = False
-                if index == files_index:
-                    attachment_slots = 9 if long_response_file is not None else 10
-                    outgoing_files = list(reply_files or [])[:attachment_slots]
-                    if long_response_file is not None:
-                        outgoing_files.append(long_response_file)
-                    if outgoing_files:
-                        send_kwargs["files"] = outgoing_files
+                if index == files_index and reply_files:
+                    send_kwargs["files"] = list(reply_files)[:10]
                 if group:
                     send_kwargs["embeds"] = group
 
@@ -3436,24 +3416,14 @@ class GrokChat(commands.Cog):
 
     @staticmethod
     async def _send_public_help(message: discord.Message, answer: str) -> None:
-        chunks = _split_for_discord(answer)
-        attachment = None
-        if len(chunks) > MAX_INLINE_RESPONSE_MESSAGES:
-            attachment = discord.File(io.BytesIO(answer.encode("utf-8-sig")), filename="peto-huong-dan.txt")
-            chunks = ["📄 Peto gửi hướng dẫn đầy đủ trong file để cậu dễ đọc nhé."]
         try:
-            for index, chunk in enumerate(chunks):
+            for chunk in _split_for_discord(answer):
                 kwargs = {"mention_author": False, "allowed_mentions": discord.AllowedMentions.none(),
                           "suppress_embeds": True}
-                if index == 0 and attachment is not None:
-                    kwargs["file"] = attachment
                 await message.reply(chunk, **kwargs)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             logger.warning("Không gửi được hướng dẫn Peto (channel=%s, message=%s)",
                            message.channel.id, message.id)
-        finally:
-            if attachment is not None:
-                attachment.close()
 
     async def _ask_grok(
         self,

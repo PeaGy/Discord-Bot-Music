@@ -160,10 +160,12 @@ class ExpressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item.get("files") for item in messages], [None, None, None, [GIF]])
         sent.reply.assert_awaited_once()
 
-    async def test_really_long_answer_still_becomes_a_text_file(self):
+    async def test_really_long_answer_is_sent_as_messages_not_a_file(self):
         sent = await self.send(("dài lắm nha " * 1000, None, None))
-        self.assertEqual([item.filename for item in sent.reply.await_args.kwargs["files"]], ["peto-tra-loi.txt"])
-        sent.channel.send.assert_not_awaited()
+        messages = [call.kwargs for call in (*sent.reply.await_args_list, *sent.channel.send.await_args_list)]
+        self.assertGreater(len(messages), 3)
+        self.assertEqual(" ".join(item["content"] for item in messages).split(), ("dài lắm nha " * 1000).split())
+        self.assertFalse([item for item in messages if "files" in item or len(item["content"]) > 2000])
 
     async def test_tool_result_with_two_lines_stays_one_message(self):
         sent = await self.send(("Đã thêm bài\nvào hàng chờ", None, None))
