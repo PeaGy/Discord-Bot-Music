@@ -16,7 +16,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import moderation as rules
-from moderation import Inmate, ModerationSettings, ModerationStore
+from moderation import EscapeLog, Inmate, ModerationSettings, ModerationStore
 from record_card import MAX_ROWS, CardData, CardRow, render_card
 
 
@@ -244,6 +244,9 @@ class Moderation(commands.Cog):
                 raise JailError("Discord không cho mình gắn role Tù nhân cho người này.") from error
             self._release_retry_at.pop((guild.id, target.id), None)
             await self.store.add_case(guild.id, target.id, actor.id, "jail", reason, seconds)
+            if not extend:
+                # Án mới thì đếm lại số lần đào hầm.
+                await self.store.save_escape_log(guild.id, target.id, EscapeLog())
             still_open = await self._lock_channels(target, role, channel, guild.channels)
 
         if target.voice and guild.me.guild_permissions.move_members:
@@ -254,7 +257,9 @@ class Moderation(commands.Cog):
         await self._say_in_jail(
             channel,
             f"{rules.pick_line(rules.WELCOME_LINES, target=target.mention)}\n"
-            f"-# Tội danh: {reason} · Ra tù <t:{release_at}:R>",
+            f"-# Tội danh: {reason} · Ra tù <t:{release_at}:R>\n"
+            f"-# Gõ `!đào` để vượt ngục: {rules.ESCAPE_CHANCE:.0%} thoát ngay, "
+            f"bị tóm thì cộng {rules.format_duration(rules.ESCAPE_PENALTY_SECONDS)}.",
             target,
         )
         warning = ""
@@ -340,7 +345,9 @@ class Moderation(commands.Cog):
         try:
             await channel.send(
                 text,
-                allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[target]),
+                allowed_mentions=discord.AllowedMentions(
+                    everyone=False, roles=False, users=[target] if target else False
+                ),
             )
         except discord.HTTPException as error:
             logger.warning("Không nhắn được vào nhà tù channel=%s: %s", channel.id, error)
@@ -432,6 +439,66 @@ class Moderation(commands.Cog):
     @release_loop.before_loop
     async def _before_release_loop(self) -> None:
         await self.bot.wait_until_ready()
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message) -> None:
+        if (
+            message.guild is None
+            or message.author.bot
+            or not rules.is_escape_attempt(message.content)
+        ):
+            return
+        settings = await self.store.settings(message.guild.id)
+        if message.channel.id == settings.jail_channel_id:
+            await self._try_escape(message)
+
+    async def _try_escape(self, message: discord.Message) -> None:
+        guild, person = message.guild, message.author
+        async with self._locks[guild.id]:
+            inmate = await self.store.inmate(guild.id, person.id)
+            if not self._serving(inmate):
+                return await self._react(message, "🤨")
+            now = int(time.time())
+            log = await self.store.escape_log(guild.id, person.id)
+            penalty = log.penalty + rules.ESCAPE_PENALTY_SECONDS
+            if penalty > rules.ESCAPE_MAX_PENALTY_SECONDS:
+                return await self._react(message, "🔒")
+            if now - log.last_at < rules.ESCAPE_COOLDOWN_SECONDS:
+                return await self._react(message, "⏳")
+            won = rules.escape_succeeds()
+            if won:
+                # Đặt hết án trước: gỡ role lỗi thì vòng lặp vẫn thả tiếp.
+                await self.store.put_inmate(replace(inmate, release_at=now))
+                try:
+                    await self._free(guild, person.id, "Vượt ngục thành công")
+                except discord.HTTPException as error:
+                    logger.warning("Vượt ngục được nhưng chưa gỡ được role user=%s: %s", person.id, error)
+            else:
+                release_at = min(
+                    inmate.release_at + rules.ESCAPE_PENALTY_SECONDS,
+                    now + rules.MAX_SENTENCE_SECONDS,
+                )
+                await self.store.put_inmate(replace(inmate, release_at=release_at))
+                await self.store.save_escape_log(
+                    guild.id, person.id, EscapeLog(log.attempts + 1, penalty, now)
+                )
+        if won:
+            text = rules.pick_line(rules.ESCAPE_WIN_LINES, target=person.mention)
+        else:
+            added = rules.format_duration(rules.ESCAPE_PENALTY_SECONDS)
+            total = rules.format_duration(release_at - inmate.started_at)
+            text = (
+                f"{rules.pick_line(rules.ESCAPE_FAIL_LINES, target=person.mention)}\n"
+                f"Hạn tù tăng thêm **{added}**, tổng: **{total}**. Ra tù <t:{release_at}:R>"
+            )
+        await self._say_in_jail(message.channel, text, None)
+
+    @staticmethod
+    async def _react(message: discord.Message, emoji: str) -> None:
+        try:
+            await message.add_reaction(emoji)
+        except discord.HTTPException as error:
+            logger.warning("Không thả được reaction trong nhà tù: %s", error)
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:

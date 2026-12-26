@@ -26,6 +26,13 @@ MIN_SENTENCE_SECONDS = 60
 MAX_SENTENCE_SECONDS = 28 * 86400  # Discord không cho timeout lâu hơn 28 ngày.
 MAX_REASON_LENGTH = 200
 
+# Vượt ngục: tỉ lệ cố định cho mọi lần đào, không cộng dồn may mắn.
+ESCAPE_CHANCE = 0.02
+ESCAPE_COOLDOWN_SECONDS = 60
+ESCAPE_PENALTY_SECONDS = 5 * 60
+ESCAPE_MAX_PENALTY_SECONDS = 2 * 3600
+_ESCAPE_WORDS = {"!đào", "!dao"}
+
 DISABLED_MESSAGE = (
     "❌ Moderation đang tắt trên server này. "
     "Quản trị viên (Manage Server) bật lại bằng `/settings moderation`."
@@ -120,6 +127,20 @@ PARDON_LINES = (
     "📜 Ân xá! {target} được thả sớm.",
     "📜 {target} được mod thương tình thả ra. Lần này thôi đó.",
 )
+# Câu do chủ server chọn, giữ nguyên chất riêng của server.
+ESCAPE_FAIL_LINES = (
+    "{target} cố gắng vượt ngục nhưng đã bị cai ngục phát hiện và tóm cổ.",
+    "{target} hối lộ hộp khô gà nhưng bất thành.",
+    "{target}, đột nhiên mommy Ducky sau lưng bạn.",
+    "{target}, Secret Technique của nhà Joestar cũng không thể cứu nổi anh bạn 🙏",
+    "{target} vượt ngục bất thành, bị cho đày xuống thêm 1 tầng ngục Impel Down.",
+    "{target} vượt ngục bất thành, vui vẻ thêm trong Ngục Môn Cương đi nhé.",
+)
+ESCAPE_WIN_LINES = (
+    "{target} có vẻ đã hối lộ Duck robux, à thì ừm không ai biết gì hết.",
+    "{target} quá mạnh, trại giam không đủ sức giam hắn ta.",
+    "{target} quá may mắn, vượt ngục thành công, có vẻ như plot armor đã cứu hắn ta.",
+)
 MUTE_LINES = (
     "🤐 {target} bị dán băng keo **{time}**. Đọc được nhưng không cãi được.",
     "🔇 {target} tắt mic **{time}**. Bình yên quá đi.",
@@ -136,6 +157,14 @@ UNWARN_LINES = (
 
 def pick_line(lines: tuple[str, ...], **values: object) -> str:
     return random.choice(lines).format(**values)
+
+
+def is_escape_attempt(text: str) -> bool:
+    return unicodedata.normalize("NFC", str(text or "")).strip().casefold() in _ESCAPE_WORDS
+
+
+def escape_succeeds() -> bool:
+    return random.random() < ESCAPE_CHANCE
 
 
 def record_title(warnings: int, jails: int, mutes: int) -> str:
@@ -225,6 +254,15 @@ class Inmate:
 
 
 @dataclass(frozen=True, slots=True)
+class EscapeLog:
+    """Các lần đào hầm trong án hiện tại."""
+
+    attempts: int = 0
+    penalty: int = 0
+    last_at: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class RecordSummary:
     active_warnings: int
     warnings: int
@@ -297,6 +335,14 @@ class ModerationStore:
                     channel_id INTEGER NOT NULL,
                     previous INTEGER,
                     PRIMARY KEY (guild_id, user_id, channel_id)
+                );
+                CREATE TABLE IF NOT EXISTS moderation_escapes (
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    penalty INTEGER NOT NULL,
+                    last_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_moderation_inmates_release
                     ON moderation_inmates(release_at);
@@ -467,6 +513,10 @@ class ModerationStore:
                 "DELETE FROM moderation_inmates WHERE guild_id=? AND user_id=?",
                 (int(guild_id), int(user_id)),
             )
+            await db.execute(
+                "DELETE FROM moderation_escapes WHERE guild_id=? AND user_id=?",
+                (int(guild_id), int(user_id)),
+            )
             await db.commit()
 
     async def due_inmates(self, now: int) -> list[Inmate]:
@@ -483,6 +533,25 @@ class ModerationStore:
                 "SELECT * FROM moderation_inmates WHERE guild_id=?", (int(guild_id),)
             )
             return [Inmate(**dict(row)) for row in await cursor.fetchall()]
+
+    async def escape_log(self, guild_id: int, user_id: int) -> EscapeLog:
+        async with self._db() as db:
+            cursor = await db.execute(
+                "SELECT attempts, penalty, last_at FROM moderation_escapes "
+                "WHERE guild_id=? AND user_id=?",
+                (int(guild_id), int(user_id)),
+            )
+            row = await cursor.fetchone()
+            return EscapeLog(**dict(row)) if row else EscapeLog()
+
+    async def save_escape_log(self, guild_id: int, user_id: int, log: EscapeLog) -> None:
+        async with self._db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO moderation_escapes "
+                "(guild_id, user_id, attempts, penalty, last_at) VALUES (?, ?, ?, ?, ?)",
+                (int(guild_id), int(user_id), log.attempts, log.penalty, log.last_at),
+            )
+            await db.commit()
 
     # Kênh khóa riêng cho từng tù nhân
 

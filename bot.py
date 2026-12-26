@@ -183,6 +183,12 @@ class MusicBot(commands.Bot):
         except Exception as error:
             logger.exception("Lỗi khi di chuyển Music Panel: %s", error)
 
+    async def on_command_error(self, context, error):
+        # Peto không có lệnh "!" thật; "!đào" do commands/moderation.py tự đọc. Không chặn
+        # thì mỗi tin bắt đầu bằng "!" sẽ in một lỗi "không tìm thấy lệnh" vào log.
+        if not isinstance(error, commands.CommandNotFound):
+            await super().on_command_error(context, error)
+
     async def on_guild_remove(self, guild: discord.Guild):
         remove_guild_state(guild)
 

@@ -7,6 +7,7 @@ import io
 import sqlite3
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -447,6 +448,95 @@ class JailTests(ModerationCase):
         await self.store.put_inmate(Inmate(GUILD, 999, 10, "x", 0, 1))
         await self.cog.release_due()
         self.assertIsNone(await self.store.inmate(GUILD, 999))
+
+
+class EscapeTests(ModerationCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.build()
+        await self.run_command(Moderation.jail, self.mod, self.friend, "10m", "quậy")
+        self.jail.send.reset_mock()
+
+    async def dig(self, *, win=False, text="!đào", author=None, channel=None):
+        message = SimpleNamespace(
+            guild=self.guild, author=author or self.friend, content=text,
+            channel=channel or self.jail, add_reaction=AsyncMock(),
+        )
+        with patch("moderation.random.random", return_value=0.0199 if win else 0.02):
+            await self.cog.on_message(message)
+        return message
+
+    async def rest(self):
+        log = await self.store.escape_log(GUILD, 20)
+        await self.store.save_escape_log(GUILD, 20, replace(log, last_at=0))
+
+    async def test_failing_is_public_and_shows_the_new_total(self):
+        before = (await self.store.inmate(GUILD, 20)).release_at
+        await self.dig()
+        text = self.jail.send.await_args.args[0]
+        self.assertIn("<@20>", text)
+        self.assertIn("tăng thêm **5 phút**, tổng: **15 phút**", text)
+        self.assertFalse(self.jail.send.await_args.kwargs["allowed_mentions"].users)
+        self.assertEqual((await self.store.inmate(GUILD, 20)).release_at, before + 300)
+        await self.rest()
+        await self.dig(text=" !DAO ")
+        self.assertIn("tổng: **20 phút**", self.jail.send.await_args.args[0])
+
+    async def test_two_percent_wins_freedom_and_opens_the_channels(self):
+        await self.dig(win=True)
+        self.assertIn(
+            self.jail.send.await_args.args[0],
+            [line.format(target="<@20>") for line in rules.ESCAPE_WIN_LINES],
+        )
+        self.assertNotIn(self.role, self.friend.roles)
+        self.assertIsNone(await self.store.inmate(GUILD, 20))
+        self.assertEqual(await self.store.escape_log(GUILD, 20), rules.EscapeLog())
+
+    async def test_winning_still_frees_when_discord_hiccups(self):
+        working = self.friend.remove_roles
+        self.friend.remove_roles = AsyncMock(side_effect=http_error())
+        with self.assertLogs("commands.moderation", "WARNING"):
+            await self.dig(win=True)
+        self.friend.remove_roles = working
+        await self.cog.release_due()
+        self.assertNotIn(self.role, self.friend.roles)
+
+    async def test_too_soon_costs_nothing_and_stays_quiet(self):
+        await self.dig()
+        before = await self.store.inmate(GUILD, 20)
+        self.jail.send.reset_mock()
+        message = await self.dig(win=True)
+        message.add_reaction.assert_awaited_once_with("⏳")
+        self.jail.send.assert_not_awaited()
+        self.assertEqual(await self.store.inmate(GUILD, 20), before)
+
+    async def test_two_hours_is_the_limit_until_a_new_sentence(self):
+        await self.store.save_escape_log(GUILD, 20, rules.EscapeLog(23, 6900, 0))
+        await self.dig()
+        await self.rest()
+        message = await self.dig(win=True)
+        message.add_reaction.assert_awaited_once_with("🔒")
+        self.assertIn(self.role, self.friend.roles)
+        await self.run_command(Moderation.jail, self.mod, self.friend, "10m")
+        self.assertEqual((await self.store.escape_log(GUILD, 20)).attempts, 0)
+
+    async def test_only_inmates_inside_the_jail_can_dig(self):
+        message = await self.dig(win=True, author=self.mod)
+        message.add_reaction.assert_awaited_once_with("🤨")
+        for text, channel in (("!đào", self.guild.channels[0]), ("đào hầm đi", self.jail)):
+            message = await self.dig(win=True, text=text, channel=channel)
+            message.add_reaction.assert_not_awaited()
+        self.assertIn(self.role, self.friend.roles)
+
+    async def test_welcome_message_explains_the_game(self):
+        await self.run_command(Moderation.jail, self.mod, self.friend)
+        self.assertIn("`!đào` để vượt ngục: 2%", self.jail.send.await_args.args[0])
+
+    def test_the_odds_really_are_two_percent(self):
+        import random
+        random.seed(1)
+        wins = sum(rules.escape_succeeds() for _ in range(200_000))
+        self.assertAlmostEqual(wins / 200_000, 0.02, delta=0.002)
 
 
 class BuildJailTests(ModerationCase):
