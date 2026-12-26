@@ -60,7 +60,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 - Python 3.10 trở lên.
 - FFmpeg có `libopus`, `libmp3lame` và gọi được bằng lệnh `ffmpeg`.
-- Discord Bot Token và Tavily API key.
+- Discord Bot Token.
 - Tài khoản SuperGrok đã đăng nhập hoặc xAI API key.
 - Kết nối internet tới Discord và các dịch vụ media/API liên quan.
 
@@ -117,8 +117,7 @@ Linux/macOS dùng `cp .env.example .env`. Điền tối thiểu:
 
 ```dotenv
 DISCORD_TOKEN=discord_bot_token
-TAVILY_API_KEY=tavily_api_key
-XAI_MODEL=grok-4.6
+XAI_MODEL=grok-4.7
 ```
 
 Các tùy chọn quan trọng đã được chú thích trong `.env.example`.
@@ -283,11 +282,13 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 - Trí nhớ cá nhân gắn với Discord `user_id` và theo người dùng giữa DM/các server.
 - Hướng dẫn trong `/personalization` dài tối đa 1.500 ký tự, dùng chung cho chat với Peto và **Apps → Hỏi Peto**. Yêu cầu trong lượt chat hiện tại ưu tiên hơn tùy chọn đã lưu. Peto gửi hướng dẫn đang bật đến Grok để tạo câu trả lời.
 - Cá nhân hóa tạm ngưng ở nơi bạn bật Ẩn danh hoặc server tắt trí nhớ cá nhân. Nếu server tắt trí nhớ, bạn vẫn có thể chỉnh hướng dẫn trong DM với Peto.
-- Câu “hãy nhớ…”, “ghi nhớ…” hoặc “chốt từ giờ…” ghim cả ngữ cảnh liên quan; các bản tóm tắt cũ cũng được giữ để tránh mất chi tiết khi đổi model.
+- Câu “hãy nhớ…”, “ghi nhớ…” hoặc “chốt từ giờ…” ghim cả ngữ cảnh liên quan.
+- Trí nhớ dài hạn lưu từng ý riêng. Peto chỉ thêm ý mới khi chỉ ra được câu chính bạn đã nói, và chỉ bỏ ý cũ khi bạn đính chính hoặc bảo quên.
 - Lịch sử gốc trong `bot_memory.db` không tự bị cắt; chat thường chỉ gửi một cửa sổ gần cho Grok để giữ tốc độ.
 - Khi hỏi “Bot còn nhớ…?”, bot mới tìm sâu trong kho của đúng người đó bằng SQLite cục bộ.
 - Prompt giữ nguyên tính cách/nhịp trò chuyện; hướng dẫn toán và ảnh chỉ được ghép khi đúng ngữ cảnh. Console ghi token và thời gian của từng lượt xAI để theo dõi chi phí thực tế.
-- Grok 4.6 dùng reasoning thích ứng: `low` cho chat/roleplay/trí nhớ/nhạc/ảnh, `medium` cho web/kỹ thuật và `high` cho suy luận nhiều bước.
+- Grok tự tìm web và đọc trang khi câu hỏi cần thông tin mới, rồi dẫn link nguồn trong câu trả lời.
+- Grok 4.7 dùng reasoning thích ứng: `low` cho chat/roleplay/trí nhớ/nhạc/ảnh, `medium` cho web/kỹ thuật và `high` cho suy luận nhiều bước.
 - `/andanh` chỉ giữ ngữ cảnh tạm trong RAM và không đọc/ghi trí nhớ dài hạn.
 - `/resetmemory` xóa dữ liệu của người gọi; lệnh admin/chủ bot có phạm vi rộng hơn như tên lệnh mô tả.
 

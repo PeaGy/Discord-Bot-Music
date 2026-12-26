@@ -7,6 +7,5 @@ bgutil-ytdlp-pot-provider==2.0.2
 aiohttp
 python-dotenv
 openai
-tavily-python
 aiosqlite
 Pillow

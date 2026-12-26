@@ -6,6 +6,8 @@ import re
 
 import aiosqlite
 
+import memory_facts
+
 DB_PATH = "bot_memory.db"
 LEGACY_SCOPE = "legacy"
 DM_SCOPE = "dm"
@@ -32,8 +34,8 @@ async def init_db() -> None:
     """Tạo bảng nếu chưa có. Gọi 1 lần lúc bot khởi động (Cog.cog_load)."""
     async with aiosqlite.connect(DB_PATH) as db:
         # WAL cho phép đọc/ghi đồng thời tốt hơn nhiều so với chế độ mặc
-        # định - cần thiết vì giờ có _refresh_summary chạy nền (ghi
-        # user_summary/user_message_count) trong lúc luồng chính vẫn có
+        # định - cần thiết vì giờ có _refresh_memory chạy nền (ghi
+        # user_memory_fact/scoped_message_count) trong lúc luồng chính vẫn có
         # thể đang ghi chat_history cho người khác cùng lúc.
         await db.execute("PRAGMA journal_mode=WAL")
         await db.execute(
@@ -182,9 +184,31 @@ async def init_db() -> None:
             )
             """
         )
-        # Mỗi lần tóm tắt đều giữ lại một phiên bản bất biến. Bản mới nhất vẫn
-        # nằm trong scoped_user_summary để đọc nhanh, còn các bản cũ giúp phục
-        # hồi một chi tiết từng bị model tóm tắt sau đó lược bỏ.
+        # Trí nhớ dạng từng ý (xem memory_facts.py). Một dòng trong
+        # user_memory_cursor nghĩa là bản tóm tắt cũ của người đó đã được tách ý;
+        # scoped_user_summary vẫn giữ nguyên để có thể quay lại bản cũ.
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_memory_fact (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                source_message_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_id, content)
+            )
+            """
+        )
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_memory_cursor (
+                user_id INTEGER PRIMARY KEY,
+                last_message_id INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        # Các bản tóm tắt từ thời model còn viết lại cả bản; giữ để tìm lại chi
+        # tiết từng bị lược bỏ.
         await db.execute(
             """
             CREATE TABLE IF NOT EXISTS memory_summary_versions (
@@ -500,6 +524,8 @@ async def clear_user(user_id: int) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM chat_history WHERE user_id = ?", (user_id,))
         await db.execute("DELETE FROM user_summary WHERE user_id = ?", (user_id,))
+        await db.execute("DELETE FROM user_memory_fact WHERE user_id = ?", (user_id,))
+        await db.execute("DELETE FROM user_memory_cursor WHERE user_id = ?", (user_id,))
         await db.execute(
             "DELETE FROM user_message_count WHERE user_id = ?", (user_id,)
         )
@@ -532,6 +558,8 @@ async def clear_all() -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM chat_history")
         await db.execute("DELETE FROM user_summary")
+        await db.execute("DELETE FROM user_memory_fact")
+        await db.execute("DELETE FROM user_memory_cursor")
         await db.execute("DELETE FROM user_message_count")
         await db.execute("DELETE FROM scoped_user_summary")
         await db.execute("DELETE FROM scoped_message_count")
@@ -589,37 +617,35 @@ async def get_recent_for_scope(
         return [{"role": row["role"], "content": row["content"]} for row in rows]
 
 
-async def get_recent_for_user(
+async def get_unread_memory_messages(
     user_id: int,
-    limit: int,
-) -> list[dict]:
-    """Lấy hội thoại gần nhất của một Discord user trên mọi server và DM.
+    *,
+    limit: int = 60,
+    context: int = 4,
+) -> tuple[list[dict], list[dict]]:
+    """Các tin chưa rút trí nhớ, kèm vài tin ngay trước đó để hiểu bối cảnh.
 
-    Chỉ dùng dữ liệu đã lưu bền vững; nội dung Ẩn danh nằm trong RAM nên không
-    thể lọt vào bản tóm tắt cá nhân dùng chung.
+    Gồm mọi server và DM của đúng người đó. Nội dung Ẩn danh chỉ nằm trong RAM
+    nên không bao giờ có ở đây.
     """
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
-            """
-            SELECT role, content, scope FROM (
-                SELECT role, content, scope, id FROM chat_history
-                WHERE user_id = ?
-                ORDER BY id DESC LIMIT ?
-            )
-            ORDER BY id ASC
-            """,
-            (user_id, limit),
+            "SELECT last_message_id FROM user_memory_cursor WHERE user_id = ?",
+            (int(user_id),),
         )
-        rows = await cursor.fetchall()
-        return [
-            {
-                "role": row["role"],
-                "content": row["content"],
-                "scope": row["scope"],
-            }
-            for row in rows
-        ]
+        row = await cursor.fetchone()
+        last_id = int(row["last_message_id"]) if row else 0
+        cursor = await db.execute(
+            "SELECT id, role, content FROM chat_history "
+            "WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (int(user_id), int(limit) + int(context)),
+        )
+        rows = [dict(row) for row in reversed(await cursor.fetchall())]
+    new = [row for row in rows if row["id"] > last_id][-int(limit):]
+    if not new:
+        return [], []
+    return [row for row in rows if row["id"] < new[0]["id"]][-int(context):], new
 
 
 _MEMORY_SEARCH_STOPWORDS = {
@@ -951,38 +977,87 @@ async def increment_message_count(user_id: int, scope: str) -> int:
         return row[0] if row else 0
 
 
+async def _has_memory_facts(db: aiosqlite.Connection, user_id: int) -> bool:
+    cursor = await db.execute(
+        "SELECT 1 FROM user_memory_cursor WHERE user_id = ?", (int(user_id),)
+    )
+    return await cursor.fetchone() is not None
+
+
+async def _read_memory_facts(db: aiosqlite.Connection, user_id: int) -> list[dict]:
+    cursor = await db.execute(
+        "SELECT id, content FROM user_memory_fact WHERE user_id = ? ORDER BY id",
+        (int(user_id),),
+    )
+    return [{"id": int(row[0]), "content": str(row[1])} for row in await cursor.fetchall()]
+
+
+async def _read_legacy_summary(db: aiosqlite.Connection, user_id: int) -> str | None:
+    cursor = await db.execute(
+        "SELECT summary FROM scoped_user_summary WHERE user_id = ? AND scope = ?",
+        (int(user_id), GLOBAL_MEMORY_SCOPE),
+    )
+    row = await cursor.fetchone()
+    return row[0] if row else None
+
+
 async def get_summary(user_id: int, scope: str) -> str | None:
     """Lấy trí nhớ dài hạn dùng chung của người dùng ở mọi server và DM."""
-    scope = GLOBAL_MEMORY_SCOPE
     async with aiosqlite.connect(DB_PATH) as db:
-        cursor = await db.execute(
-            "SELECT summary FROM scoped_user_summary "
-            "WHERE user_id = ? AND scope = ?",
-            (user_id, scope),
-        )
-        row = await cursor.fetchone()
-        return row[0] if row else None
+        if await _has_memory_facts(db, user_id):
+            return memory_facts.render(await _read_memory_facts(db, user_id)) or None
+        return await _read_legacy_summary(db, user_id)
 
 
-async def set_summary(user_id: int, scope: str, summary: str) -> None:
-    """Cập nhật bản đọc nhanh và giữ một phiên bản bất biến để phục hồi."""
-    scope = GLOBAL_MEMORY_SCOPE
-    summary = str(summary or "").strip()[:12000]
-    if not summary:
-        return
+async def get_memory_facts(user_id: int) -> list[dict]:
+    """Các ý đang nhớ, cũ → mới."""
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            """
-            INSERT INTO scoped_user_summary (user_id, scope, summary)
-            VALUES (?, ?, ?)
-            ON CONFLICT(user_id, scope) DO UPDATE SET summary = excluded.summary
-            """,
-            (user_id, scope, summary),
+        return await _read_memory_facts(db, user_id)
+
+
+async def import_summary_facts(user_id: int) -> None:
+    """Tách bản tóm tắt cũ thành từng ý, đúng một lần cho mỗi người."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if await _has_memory_facts(db, user_id):
+            return
+        summary = await _read_legacy_summary(db, user_id)
+        await db.executemany(
+            "INSERT OR IGNORE INTO user_memory_fact (user_id, content) VALUES (?, ?)",
+            [(int(user_id), fact) for fact in memory_facts.split_summary(summary or "")],
         )
         await db.execute(
-            "INSERT OR IGNORE INTO memory_summary_versions (user_id, summary) "
-            "VALUES (?, ?)",
-            (int(user_id), summary),
+            "INSERT INTO user_memory_cursor (user_id) VALUES (?)", (int(user_id),)
+        )
+        await db.commit()
+
+
+async def apply_memory_changes(
+    user_id: int,
+    additions: list[tuple[str, int]],
+    forgotten_ids: list[int],
+    last_message_id: int,
+) -> None:
+    """Lưu thay đổi và đánh dấu đã đọc tới ``last_message_id`` trong một transaction."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        updated = await db.execute(
+            "UPDATE user_memory_cursor SET last_message_id = MAX(last_message_id, ?) "
+            "WHERE user_id = ?",
+            (int(last_message_id), int(user_id)),
+        )
+        if not updated.rowcount:
+            # /resetmemory chạy trong lúc chờ model: không ghi lại điều vừa bị xóa.
+            return
+        await db.executemany(
+            "DELETE FROM user_memory_fact WHERE user_id = ? AND id = ?",
+            [(int(user_id), int(fact_id)) for fact_id in forgotten_ids],
+        )
+        # Tin làm bằng chứng phải còn đó, phòng khi admin vừa xóa lịch sử server.
+        await db.executemany(
+            "INSERT OR IGNORE INTO user_memory_fact (user_id, content, source_message_id) "
+            "SELECT user_id, ?, id FROM chat_history WHERE id = ? AND user_id = ?",
+            [(text, int(message_id), int(user_id)) for text, message_id in additions],
         )
         await db.commit()
 

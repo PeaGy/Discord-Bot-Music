@@ -58,6 +58,7 @@ not part of the normal unit suite.
 - `ytdlp_support.py`: the single compatibility layer for yt-dlp proxy, JS runtime,
   PO-token provider, cookies, client selection, and transient retries.
 - `user_memory.py` / `bot_memory.db`: personal AI history and memory.
+- `memory_facts.py`: pure prompt/validation layer for evidence-backed memory facts.
 - `features/coupon_codes.py`: gift-code tracker, DM subscriptions, and BD2 auto-redeem.
 - `features/welcome.py` / `assets/welcome_teto.gif`: member welcome system.
 - `features/presence_tracker.py`: allowlist-only Discord presence snapshots in RAM.
@@ -157,6 +158,8 @@ production. Leave them in place so the features can be restored.
 
 Memory semantics are intentional: durable personal memory follows Discord
 `user_id` across servers/DMs, while channel/reply context identifies who said what.
+Durable memory is a list of facts: a new fact needs a quote from the user's own
+message, and existing facts are never rewritten wholesale by the model.
 Anonymous mode must not read or write durable memory. Do not merge one user's
 memory into another user's context.
 

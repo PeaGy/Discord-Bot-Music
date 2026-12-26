@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from commands.settings import AI_CAPABILITY_LABELS, AI_ROLE_LABELS
-from features.ai_chat import MATH_FORMATTING_PROMPT, GrokChat, TOOLS, _ToolCall
+from features.ai_chat import MATH_FORMATTING_PROMPT, GrokChat, TOOLS
 from guild_ai_settings import AI_CAPABILITIES, ROLE_CAPABILITIES, GuildAIPolicy, GuildAISettingsStore
 from guild_feature_toggles import ART_CATEGORY, GuildFeatureToggleStore
 from guild_settings import GuildSettingsStore
@@ -119,7 +119,6 @@ class LimbusQuestionFallsBackToOrdinaryChatTests(unittest.IsolatedAsyncioTestCas
     def make_chat(self):
         chat = GrokChat.__new__(GrokChat)
         chat._create_response = AsyncMock(return_value=SimpleNamespace(output_text="Trả lời từ web.", output=[]))
-        chat._search_web = AsyncMock(return_value="- Rupture: ... (nguồn: https://example.org)")
         return chat
 
     async def test_question_is_not_forced_into_a_tool(self):
@@ -130,30 +129,6 @@ class LimbusQuestionFallsBackToOrdinaryChatTests(unittest.IsolatedAsyncioTestCas
             input_messages=[],
         )
         self.assertEqual(calls, [])
-
-    async def test_model_chosen_web_search_still_answers(self):
-        chat = self.make_chat()
-        answer = await chat._handle_search_tool(
-            _ToolCall("search_web", {"query": "limbus rupture"}, ""),
-            "system",
-            input_messages=[{"role": "user", "content": "Rupture trong Limbus hoạt động thế nào?"}],
-        )
-        chat._search_web.assert_awaited_once_with("limbus rupture")
-        self.assertEqual(answer, "Trả lời từ web.")
-
-    async def test_failed_synthesis_never_leaks_the_raw_payload(self):
-        chat = self.make_chat()
-        chat._search_web.return_value = "RAW_PAYLOAD_SENTINEL"
-        chat._create_response.side_effect = RuntimeError("upstream")
-        for call_id in ("", "call-1"):
-            with self.subTest(call_id=call_id):
-                answer = await chat._handle_search_tool(
-                    _ToolCall("search_web", {"query": "limbus"}, call_id),
-                    "system",
-                    input_messages=[{"role": "user", "content": "Limbus?"}],
-                )
-                self.assertIn("gặp lỗi khi tổng hợp", answer)
-                self.assertNotIn("RAW_PAYLOAD_SENTINEL", answer)
 
 
 class ExistingDatabaseTests(unittest.IsolatedAsyncioTestCase):

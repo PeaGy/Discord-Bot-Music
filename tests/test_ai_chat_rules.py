@@ -1,4 +1,4 @@
-"""Regression: web follow-ups, keyword routing and the 18+ channel gate in Peto's chat."""
+"""Regression: web search, keyword routing and the 18+ channel gate in Peto's chat."""
 
 import asyncio
 import unittest
@@ -12,71 +12,98 @@ from features.ai_chat import (
     MINOR_SAFETY_PROMPT,
     SYSTEM_PROMPT,
     GrokChat,
-    _ToolCall,
 )
 from guild_ai_settings import GuildAIPolicy
-
-
-HISTORY = [
-    {"role": "user", "content": "Regera giá bao nhiêu?"},
-    {"role": "assistant", "content": "Khoảng 1,9 triệu đô."},
-]
 
 
 def reply(text="Trả lời.", output=()):
     return SimpleNamespace(output_text=text, output=list(output))
 
 
-class WebFollowUpTests(unittest.IsolatedAsyncioTestCase):
-    def make_chat(self, **create_response):
-        chat = GrokChat.__new__(GrokChat)
-        chat._search_web = AsyncMock(return_value="- Agera RS: 2,5 triệu đô (nguồn: https://example.org)")
-        chat._create_response = AsyncMock(**(create_response or {"return_value": reply()}))
-        return chat
+def web_reply(text, *urls, searches=1):
+    notes = [SimpleNamespace(type="url_citation", url=url) for url in urls]
+    return SimpleNamespace(
+        output_text=text,
+        output=[
+            *(SimpleNamespace(type="web_search_call") for _ in range(searches)),
+            SimpleNamespace(type="message", content=[SimpleNamespace(annotations=notes)]),
+        ],
+    )
 
-    async def search(self, chat, question="Thế còn Agera RS?"):
-        return await chat._handle_search_tool(
-            _ToolCall("search_web", {"query": "agera rs giá"}, "call-1"),
-            "system",
-            input_messages=[*HISTORY, {"role": "user", "content": question}],
-        )
 
-    async def test_answer_after_search_still_sees_the_conversation(self):
-        chat = self.make_chat()
-        self.assertEqual(await self.search(chat), "Trả lời.")
-        args = chat._create_response.await_args.kwargs
-        self.assertEqual(args["input_data"][:2], HISTORY)
-        current = args["input_data"][-1]["content"]
-        self.assertTrue(current.startswith("Thế còn Agera RS?"))
-        self.assertIn("2,5 triệu đô", current)
-        self.assertFalse(args["use_tools"])
-        chat._create_response.assert_awaited_once()
-
-    async def test_question_with_an_image_keeps_the_image(self):
-        chat = self.make_chat()
-        image = {"type": "input_image", "image_url": "data:image/png;base64,AA=="}
-        await self.search(chat, [image, {"type": "input_text", "text": "Xe này giá bao nhiêu?"}])
-        content = chat._create_response.await_args.kwargs["input_data"][-1]["content"]
-        self.assertEqual(content[0], image)
-        self.assertIn("2,5 triệu đô", content[-1]["text"])
-
-    async def test_bad_answer_is_retried_once_but_a_timeout_is_not(self):
-        promise = self.make_chat(side_effect=[reply("Để Peto tra lại rồi nói nhé"), reply("2,5 triệu đô.")])
-        self.assertEqual(await self.search(promise), "2,5 triệu đô.")
-        slow = self.make_chat(side_effect=asyncio.TimeoutError)
-        self.assertIn("gặp lỗi khi tổng hợp", await self.search(slow))
-        slow._create_response.assert_awaited_once()
-
-    async def test_request_never_mixes_instructions_with_a_previous_response(self):
-        # xAI: "Argument not supported: instructions and previous_response_id together".
+class WebSearchTests(unittest.IsolatedAsyncioTestCase):
+    def make_client(self, **create):
         chat = GrokChat.__new__(GrokChat)
         chat._prepare_client = AsyncMock()
-        create = AsyncMock(return_value=reply())
-        chat.client = SimpleNamespace(responses=SimpleNamespace(create=create))
-        chat._search_web = AsyncMock(return_value="dữ liệu")
-        await self.search(chat)
-        self.assertIn("instructions", create.await_args.kwargs)
-        self.assertNotIn("previous_response_id", create.await_args.kwargs)
+        chat.client = SimpleNamespace(
+            responses=SimpleNamespace(create=AsyncMock(**(create or {"return_value": reply()})))
+        )
+        return chat, chat.client.responses.create
+
+    async def test_grok_searches_by_itself_next_to_the_music_tools(self):
+        chat, create = self.make_client()
+        await chat._create_response(
+            instructions="system", input_data="giá bitcoin", allow_image_tools=False,
+            allowed_tool_names={"play_music", "web_search"},
+        )
+        sent = create.await_args.kwargs
+        self.assertIn({"type": "web_search"}, sent["tools"])
+        self.assertEqual([tool.get("name") for tool in sent["tools"]], ["play_music", None])
+        # xAI: "Argument not supported: instructions and previous_response_id together".
+        self.assertNotIn("previous_response_id", sent)
+        self.assertIs(sent["store"], False)
+
+    async def test_server_policy_removes_web_search(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled), memory_off():
+                chat = make_chat()
+                policy = GuildAIPolicy(1, memory_enabled=False, web_enabled=enabled)
+                await chat._ask_grok(message(), "giá bitcoin hôm nay", policy=policy)
+                args = chat._create_response.await_args.kwargs
+                self.assertEqual("web_search" in args["allowed_tool_names"], enabled)
+                self.assertEqual("Tìm web đang tắt" in args["instructions"], not enabled)
+
+    async def test_slow_search_is_not_cut_off_and_asked_again(self):
+        waits = []
+
+        async def wait_for(call, timeout):
+            call.close()
+            waits.append(timeout)
+            raise asyncio.TimeoutError
+
+        for tools, expected in (({"web_search"}, 1), ({"play_music"}, 2)):
+            waits.clear()
+            chat, _ = self.make_client()
+            with self.subTest(tools=tools), patch("features.ai_chat.asyncio.wait_for", wait_for):
+                with self.assertRaises(asyncio.TimeoutError):
+                    await chat._create_response(instructions="s", input_data="q", allowed_tool_names=tools)
+                self.assertEqual(len(waits), expected)
+                self.assertEqual(waits[0] >= 120, "web_search" in tools)
+
+    async def test_answer_links_its_sources_once(self):
+        with_sources = GrokChat._with_web_sources
+        inline = with_sources(
+            web_reply("", "https://a.com/x"), "Giá 1,27 tỷ. [[1]](https://a.com/x) [[2]](https://vi.wikipedia.org/wiki/A_(b))"
+        )
+        self.assertEqual(inline, "Giá 1,27 tỷ. [(1)](<https://a.com/x>) [(2)](<https://vi.wikipedia.org/wiki/A_(b)>)")
+        listed = with_sources(
+            web_reply("", "https://www.a.com/x", "https://a.com/y", "https://b.io/z", "https://c.vn", "https://d.vn"),
+            "Bản 7.3.",
+        )
+        self.assertEqual(
+            listed, "Bản 7.3.\n\n-# Nguồn: [a.com](<https://www.a.com/x>) · [b.io](<https://b.io/z>) · [c.vn](<https://c.vn>)"
+        )
+        self.assertEqual(with_sources(reply(), "Chào cậu"), "Chào cậu")
+
+    async def test_searched_answer_reaches_the_user_with_sources(self):
+        chat = make_chat()
+        chat._create_response.return_value = web_reply("Bản 7.3.", "https://a.com/x")
+        with memory_off():
+            answer, _, _ = await chat._ask_grok(
+                message(), "Genshin bản mấy rồi", policy=GuildAIPolicy(1, memory_enabled=False)
+            )
+        self.assertIn("[a.com](<https://a.com/x>)", answer)
+        chat._create_response.assert_awaited_once()
 
 
 class KeywordRoutingTests(unittest.IsolatedAsyncioTestCase):
@@ -114,7 +141,7 @@ class KeywordRoutingTests(unittest.IsolatedAsyncioTestCase):
             await chat._ask_grok(message(), "giải phương trình x + 1 = 2", policy=GuildAIPolicy(1, memory_enabled=False))
         args = chat._create_response.await_args.kwargs
         self.assertNotIn("use_tools", args)
-        self.assertLessEqual({"play_music", "search_web"}, args["allowed_tool_names"])
+        self.assertLessEqual({"play_music", "web_search"}, args["allowed_tool_names"])
 
 
 def make_chat():

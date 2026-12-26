@@ -10,7 +10,7 @@ import discord
 
 import user_memory
 from commands.personalization import PersonalizationCommand, PersonalizationEditor
-from features.ai_chat import GrokChat, _ToolCall
+from features.ai_chat import GrokChat
 from guild_ai_settings import GuildAIPolicy
 from user_memory import Personalization
 
@@ -225,19 +225,6 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("食べたい", args["instructions"])
         self.assertNotIn(PREFERENCE.instructions, args["instructions"])
 
-    async def test_reply_context_reaches_search_synthesis(self):
-        chat = self.make_chat()
-        chat._resolve_tool_calls = AsyncMock(return_value=(
-            [_ToolCall("search_web", {"query": "tabetai"}, "1")], None,
-        ))
-        chat._handle_search_tool = AsyncMock(return_value="Nghĩa là muốn ăn.")
-        await chat._ask_grok(
-            self.message(1, 10), "cậu ta nói gì thế",
-            reply_context="- Ducky (user_id=2): 食べたい",
-        )
-        input_messages = chat._handle_search_tool.await_args.kwargs["input_messages"]
-        self.assertIn("食べたい", input_messages[-1]["content"])
-
     async def test_anonymous_or_disabled_memory_never_loads_preference(self):
         await self.save(1, PREFERENCE)
         chat = self.make_chat()
@@ -296,17 +283,3 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(mentions.everyone)
         self.assertFalse(mentions.roles)
         self.assertFalse(mentions.users)
-
-    async def test_search_applies_style_after_selecting_query(self):
-        chat = self.make_chat()
-        chat._search_web = AsyncMock(return_value="Dữ liệu tra cứu")
-        await chat._handle_search_tool(
-            _ToolCall("search_web", {"query": "truy vấn"}, "1"), "Quy tắc Peto",
-            input_messages=[{"role": "user", "content": "Câu hỏi của mình"}],
-            personalization=PREFERENCE.instructions,
-        )
-        chat._search_web.assert_awaited_once_with("truy vấn")
-        args = chat._create_response.await_args.kwargs
-        self.assertFalse(args["use_tools"])
-        self.assertIn(PREFERENCE.instructions, args["input_data"][0]["content"])
-        self.assertIn("Dữ liệu tra cứu", args["input_data"][-1]["content"])
