@@ -288,7 +288,7 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 - Khi hỏi “Bot còn nhớ…?”, bot mới tìm sâu trong kho của đúng người đó bằng SQLite cục bộ.
 - Prompt giữ nguyên tính cách/nhịp trò chuyện; hướng dẫn toán và ảnh chỉ được ghép khi đúng ngữ cảnh. Console ghi token và thời gian của từng lượt xAI để theo dõi chi phí thực tế.
 - Grok tự tìm web và đọc trang khi câu hỏi cần thông tin mới, rồi dẫn link nguồn trong câu trả lời.
-- Grok 4.7 dùng reasoning thích ứng: `low` cho chat/roleplay/trí nhớ/nhạc/ảnh, `medium` cho web/kỹ thuật và `high` cho suy luận nhiều bước.
+- Mọi lượt gọi Grok 4.7 đều dùng reasoning `low` để trả lời nhanh, kể cả tìm web, kỹ thuật và toán.
 - `/andanh` chỉ giữ ngữ cảnh tạm trong RAM và không đọc/ghi trí nhớ dài hạn.
 - `/resetmemory` xóa dữ liệu của người gọi; lệnh admin/chủ bot có phạm vi rộng hơn như tên lệnh mô tả.
 

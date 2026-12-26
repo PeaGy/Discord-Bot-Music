@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from features.ai_chat import GrokChat, XAI_RESPONSE_TIMEOUTS
+from features.ai_chat import GrokChat
 
 
 class ImageEditIntentTests(unittest.TestCase):
@@ -54,7 +54,6 @@ class ResponseGuardTests(unittest.IsolatedAsyncioTestCase):
             instructions="chat",
             input_data="hello",
             allow_image_tools=False,
-            reasoning_effort="low",
         )
 
         names = {tool.get("name") for tool in captured["tools"]}
@@ -62,7 +61,7 @@ class ResponseGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("edit_image", names)
         self.assertNotIn("get_danbooru_image", names)
 
-    async def test_low_effort_timeout_retries_only_once(self):
+    async def test_timeout_retries_only_once(self):
         calls = 0
 
         async def create(**kwargs):
@@ -74,13 +73,12 @@ class ResponseGuardTests(unittest.IsolatedAsyncioTestCase):
         chat.client = SimpleNamespace(responses=SimpleNamespace(create=create))
         chat._prepare_client = AsyncMock()
 
-        with patch.dict(XAI_RESPONSE_TIMEOUTS, {"low": 0.01}):
+        with patch("features.ai_chat.XAI_RESPONSE_TIMEOUT", 0.01):
             with self.assertRaises(TimeoutError):
                 await chat._create_response(
                     instructions="chat",
                     input_data="hello",
                     use_tools=False,
-                    reasoning_effort="low",
                 )
         self.assertEqual(calls, 2)
 

@@ -86,14 +86,11 @@ class HomeworkIsOrdinaryChatTests(unittest.IsolatedAsyncioTestCase):
         for text in ("giải bài này", "Giải câu 3 giúp mình", "giai de nay di"):
             with self.subTest(text=text):
                 self.assertIn(MATH_FORMATTING_PROMPT, GrokChat._system_prompt_for_request(text))
-                self.assertEqual(GrokChat._reasoning_effort_for_request(text), "medium")
-        self.assertEqual(GrokChat._reasoning_effort_for_request("giải từng bước bài này"), "high")
 
     def test_chat_about_school_is_not_treated_as_math(self):
         for text in ("mai mình có bài kiểm tra, lo quá", "nay làm bài mệt ghê"):
             with self.subTest(text=text):
                 self.assertNotIn(MATH_FORMATTING_PROMPT, GrokChat._system_prompt_for_request(text))
-                self.assertEqual(GrokChat._reasoning_effort_for_request(text), "low")
 
     async def test_homework_reply_is_plain_text_without_buttons(self):
         chat = make_chat()

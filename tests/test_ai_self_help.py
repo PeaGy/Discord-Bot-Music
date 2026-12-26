@@ -66,7 +66,6 @@ class AISelfHelpTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(args["allow_image_tools"])
         self.assertEqual(args["tool_choice"], "none")
         self.assertEqual(args["allowed_tool_names"], set())
-        self.assertEqual(args["reasoning_effort"], "low")
 
     async def test_tool_response_or_raw_tool_text_becomes_local_guidance(self):
         cases = (

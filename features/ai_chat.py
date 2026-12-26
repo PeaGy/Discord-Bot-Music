@@ -138,6 +138,8 @@ def _split_for_discord(
 # CẤU HÌNH
 # ==============================
 MODEL_NAME = os.getenv("XAI_MODEL", "grok-4.7")
+# Mọi lượt gọi Grok đều suy luận ở mức này để trả lời nhanh.
+REASONING_EFFORT = "low"
 
 # Số tin nhắn gần nhất gửi vào model làm ngữ cảnh cho MỖI channel.
 MAX_HISTORY = 15
@@ -787,12 +789,8 @@ def _positive_env_float(name: str, default: float) -> float:
         return default
 
 
-XAI_RESPONSE_TIMEOUTS = {
-    "low": _positive_env_float("XAI_TIMEOUT_LOW_SECONDS", 45.0),
-    "medium": _positive_env_float("XAI_TIMEOUT_MEDIUM_SECONDS", 180.0),
-    "high": _positive_env_float("XAI_TIMEOUT_HIGH_SECONDS", 240.0),
-}
-# Lượt được phép tìm web có thể mất hơn một phút dù ở mức low.
+XAI_RESPONSE_TIMEOUT = _positive_env_float("XAI_TIMEOUT_LOW_SECONDS", 45.0)
+# Lượt được phép tìm web có thể mất hơn một phút.
 XAI_WEB_SEARCH_TIMEOUT = _positive_env_float("XAI_TIMEOUT_WEB_SECONDS", 120.0)
 # Grok viết nguồn dạng [[1]](url); đổi sang dạng chắc chắn bấm được trên Discord.
 _CITATION_RE = re.compile(
@@ -838,14 +836,6 @@ _MATH_EXPRESSION_RE = re.compile(
     r"|(?<!\w)(?:tính|rút gọn|kết quả)\s+\d+\s*/\s*\d"
     r"|\d\s*/\s*\d+\s*(?:=|bằng(?!\w))"
 )
-_TECHNICAL_WORDS_RE = _word_pattern((
-    "traceback", "exception", "debug", "lỗi code", "source code",
-    "python", "discord.py", "api", "sqlite", "database", "ffmpeg",
-    "yt-dlp", "wavelink", "lavalink", "vps", "latency", "websocket",
-    "kiến trúc", "tối ưu", "phân tích kỹ thuật", "so sánh kỹ thuật",
-    "algorithm", "architecture", "performance",
-))
-
 
 class _ToolCall:
     """Chuẩn hoá 1 function_call từ Responses API."""
@@ -1005,41 +995,6 @@ class GrokChat(commands.Cog):
             pattern.search(text)
             for pattern in (_MATH_WORDS_RE, _PROOF_RE, _TRIG_RE, _MATH_EXPRESSION_RE)
         )
-
-    @classmethod
-    def _reasoning_effort_for_request(
-        cls,
-        user_text: str,
-        *,
-        has_external_context: bool = False,
-    ) -> str:
-        """Chọn độ suy luận: nhanh cho chat, sâu cho đúng loại bài khó."""
-        text = str(user_text or "").casefold()
-        high_markers = (
-            "logic nhiều bước", "suy luận nhiều bước", "bài toán khó",
-            "câu đố logic", "giải từng bước", "lời giải chi tiết",
-            "competition math", "multi-step logic", "prove that",
-        )
-        if _PROOF_RE.search(text) or any(marker in text for marker in high_markers):
-            return "high"
-
-        # Câu tra cứu học thuật như "bảng công thức lượng giác" không cần mức
-        # high của một bài giải nhiều bước, nhưng cũng không được rơi xuống low.
-        if cls._looks_like_math_content(text):
-            return "medium"
-
-        web_markers = (
-            "http://", "https://", "mới nhất", "hiện tại", "tin tức",
-            "khi nào ra", "vừa ra", "sắp ra", "release date", "latest",
-            "current", "news", "giá bao nhiêu", "thời tiết", "tỷ số",
-        )
-        if (
-            has_external_context
-            or _TECHNICAL_WORDS_RE.search(text)
-            or any(marker in text for marker in web_markers)
-        ):
-            return "medium"
-        return "low"
 
     async def _prepare_client(self) -> None:
         """Gắn access token mới nhất vào OpenAI client (OAuth refresh nếu cần)."""
@@ -2637,7 +2592,6 @@ class GrokChat(commands.Cog):
         elapsed: float,
         instructions_chars: int,
         label: str = "response",
-        reasoning_effort: str = "low",
     ) -> None:
         usage = getattr(response, "usage", None)
 
@@ -2664,7 +2618,7 @@ class GrokChat(commands.Cog):
             "elapsed=%.2fs instructions_chars=%d",
             label,
             MODEL_NAME,
-            reasoning_effort,
+            REASONING_EFFORT,
             usage_value("input_tokens"),
             cached_tokens,
             usage_value("output_tokens"),
@@ -2689,19 +2643,14 @@ class GrokChat(commands.Cog):
         allow_image_tools: bool = True,
         allowed_tool_names: set[str] | None = None,
         retry_auth: bool = True,
-        reasoning_effort: str = "low",
     ):
-        """Gọi xAI Responses API với timeout theo effort và refresh OAuth."""
+        """Gọi xAI Responses API với timeout và refresh OAuth."""
         await self._prepare_client()
         kwargs: dict = {
             "model": MODEL_NAME,
             "input": input_data,
             "max_output_tokens": max_output_tokens,
-            "reasoning": {
-                "effort": reasoning_effort
-                if reasoning_effort in {"low", "medium", "high"}
-                else "low"
-            },
+            "reasoning": {"effort": REASONING_EFFORT},
             # Hội thoại nằm trong SQLite của bot, không cần xAI giữ bản sao.
             "store": False,
         }
@@ -2727,10 +2676,7 @@ class GrokChat(commands.Cog):
                 kwargs["tool_choice"] = tool_choice
                 can_search_web = any(tool["type"] == "web_search" for tool in available_tools)
 
-        effort = str(kwargs["reasoning"]["effort"])
-        timeout_seconds = XAI_RESPONSE_TIMEOUTS.get(
-            effort, XAI_RESPONSE_TIMEOUTS["low"]
-        )
+        timeout_seconds = XAI_RESPONSE_TIMEOUT
         if can_search_web:
             timeout_seconds = max(timeout_seconds, XAI_WEB_SEARCH_TIMEOUT)
 
@@ -2744,7 +2690,6 @@ class GrokChat(commands.Cog):
                 response,
                 elapsed=time.perf_counter() - started,
                 instructions_chars=len(instructions or ""),
-                reasoning_effort=effort,
             )
             return response
 
@@ -2752,18 +2697,13 @@ class GrokChat(commands.Cog):
             try:
                 return await send_once()
             except asyncio.TimeoutError:
-                # Casual chat gets one fresh attempt but remains bounded to
-                # about 90 seconds total. Harder requests already have a larger
-                # deadline, so retrying those would recreate multi-minute waits.
-                if effort != "low" or can_search_web:
-                    logger.warning(
-                        "xAI timeout effort=%s sau %.0fs", effort, timeout_seconds
-                    )
+                # A plain request gets one fresh attempt and stays bounded to about
+                # 90 seconds. Web search already has a larger deadline, so retrying
+                # it would recreate multi-minute waits.
+                if can_search_web:
+                    logger.warning("xAI timeout khi được tìm web sau %.0fs", timeout_seconds)
                     raise
-                logger.warning(
-                    "xAI timeout effort=low sau %.0fs — thử lại 1 lần",
-                    timeout_seconds,
-                )
+                logger.warning("xAI timeout sau %.0fs — thử lại 1 lần", timeout_seconds)
                 return await send_once()
 
         try:
@@ -2935,10 +2875,6 @@ class GrokChat(commands.Cog):
                 getattr(interaction, "channel", None), user_id
             ),
         )
-        context_reasoning_effort = self._reasoning_effort_for_request(
-            context_user_text,
-            has_external_context=bool(link_context),
-        )
         context_math_content = self._looks_like_math_content(context_user_text)
         instructions = (
             f"{base_prompt}\n\nNgười đang dùng context menu là "
@@ -2986,7 +2922,6 @@ class GrokChat(commands.Cog):
                 input_data=input_data,
                 max_output_tokens=2000 if context_math_content else 1000,
                 use_tools=False,
-                reasoning_effort=context_reasoning_effort,
             )
             answer = self._safe_content(response)
         except Exception:
@@ -3422,7 +3357,6 @@ class GrokChat(commands.Cog):
                 allow_image_tools=False,
                 allowed_tool_names=set(),
                 max_output_tokens=1000,
-                reasoning_effort="low",
             )
             answer = self._response_text(response)
             if (answer and not self._extract_tool_calls(response)
@@ -3654,10 +3588,6 @@ class GrokChat(commands.Cog):
             self._with_reply_context(user_text, reply_context),
             image_parts=image_parts,
         )
-        reasoning_effort = self._reasoning_effort_for_request(
-            user_text,
-            has_external_context=bool(link_context),
-        )
         math_content = self._looks_like_math_content(user_text)
         output_token_limit = 2000 if math_content else 1000
         allow_image_tools = bool(
@@ -3710,7 +3640,6 @@ class GrokChat(commands.Cog):
             max_output_tokens=output_token_limit,
             allow_image_tools=allow_image_tools,
             allowed_tool_names=allowed_tool_names,
-            reasoning_effort=reasoning_effort,
         )
         try:
             response = await self._create_response(

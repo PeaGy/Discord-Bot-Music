@@ -117,7 +117,6 @@ class KeywordRoutingTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(text=text):
                 self.assertFalse(GrokChat._looks_like_math_content(text))
-                self.assertNotEqual(GrokChat._reasoning_effort_for_request(text), "high")
 
     def test_real_math_is_still_recognised(self):
         for text in (
@@ -127,12 +126,19 @@ class KeywordRoutingTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(text=text):
                 self.assertTrue(GrokChat._looks_like_math_content(text))
-        self.assertEqual(GrokChat._reasoning_effort_for_request("chứng minh định lý Pytago"), "high")
+        self.assertTrue(GrokChat._looks_like_math_content("chứng minh định lý Pytago"))
 
-    def test_technical_words_match_whole_words(self):
-        effort = GrokChat._reasoning_effort_for_request
-        self.assertEqual(effort("rapid là gì"), "low")
-        self.assertEqual(effort("gọi api bị lỗi"), "medium")
+    async def test_every_request_uses_low_effort(self):
+        # Math, code, proofs and web questions used to be raised to medium or high.
+        for text in ("chứng minh định lý Pytago", "giải từng bước bài này", "gọi api bị lỗi", "giá bitcoin mới nhất", "chào Peto"):
+            chat = make_chat()
+            del chat._create_response
+            create = AsyncMock(return_value=reply())
+            chat._prepare_client = AsyncMock()
+            chat.client = SimpleNamespace(responses=SimpleNamespace(create=create))
+            with self.subTest(text=text), memory_off():
+                await chat._ask_grok(message(), text, policy=GuildAIPolicy(1, memory_enabled=False))
+                self.assertEqual(create.await_args.kwargs["reasoning"], {"effort": "low"})
 
     async def test_math_question_keeps_music_and_web_tools(self):
         # A false match used to drop every tool, so Peto could not play or search.

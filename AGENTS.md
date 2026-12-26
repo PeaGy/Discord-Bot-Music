@@ -190,8 +190,9 @@ test.
 - Image generation/editing and Danbooru lookup must require explicit image intent.
   Ordinary requests to rewrite, translate, explain, or continue a conversation
   must not trigger image tools.
-- Keep adaptive reasoning routing: low for ordinary chat/roleplay/memory/music,
-  medium for web/technical/math work, and high for genuinely multi-step reasoning.
+- Every Grok request uses `low` reasoning effort (`REASONING_EFFORT`), including web,
+  technical, and math work. Do not add keyword-based effort routing back without an
+  explicit product decision.
 - Preserve timeouts and bounded retries. A slow upstream request must not block
   unrelated users or wait indefinitely.
 - Math and homework answers use Discord-readable Markdown. Discord does not render LaTeX, so
@@ -199,7 +200,7 @@ test.
 - Sexual content is only allowed in Discord channels marked age-restricted
   (`_mature_allowed`); DMs never qualify. `MINOR_SAFETY_PROMPT` must stay in every
   request and must never be weakened by persona, memory, or personalization.
-- Keyword routing may change formatting and effort but must not remove tools: a
+- Keyword routing may change formatting but must not remove tools: a
   false match would silently break music and web search.
 - xAI rejects `previous_response_id` together with `instructions`; resend the
   conversation when following up on tool results.
