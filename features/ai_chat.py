@@ -3567,6 +3567,13 @@ class GrokChat(commands.Cog):
             f"Người đang nhắn tin với bạn tên là: {message.author.display_name}."
         )
         system_prompt += "\n\n" + self._expression_prompt(message.guild)
+        if image_parts:
+            system_prompt += (
+                "\nẢnh chụp bài đăng mạng xã hội: khung nhỏ nằm bên trong một bài là bài "
+                "gốc được trích dẫn, có trước; người ở ngoài khung là người bình luận về "
+                "nó, có sau. Các bài nối nhau bằng đường kẻ dọc thì đọc từ trên xuống, bài "
+                "dưới trả lời bài trên. Xác định ai nói về cái gì trước khi giải thích."
+            )
         if images_are_recent:
             system_prompt += (
                 "\nẢnh kèm theo là ảnh chính người này gửi ít phút trước, không phải ảnh "
