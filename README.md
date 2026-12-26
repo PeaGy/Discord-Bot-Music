@@ -33,7 +33,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 - `/settings features` — bảng tổng quan (Manage Server) xem trạng thái Chat AI / Media / Art / Notifications và mở bảng chi tiết. Nhạc không có công tắc tắt.
 - Khi Chat AI đang bật: nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
 - Hỗ trợ tìm thông tin trên web, đọc link, ảnh và video ngắn tối đa 2 phút; tạo/sửa ảnh khi được yêu cầu.
-- Study Mode hỗ trợ giải bài tập với các nút **Gợi ý**, **Chép đề**, **Xuất PNG**. Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
+- Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
 
 ### 🎟️Gift Code
 
@@ -286,7 +286,7 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 - Lịch sử gốc trong `bot_memory.db` không tự bị cắt; chat thường chỉ gửi một cửa sổ gần cho Grok để giữ tốc độ.
 - Khi hỏi “Bot còn nhớ…?”, bot mới tìm sâu trong kho của đúng người đó bằng SQLite cục bộ.
 - Prompt giữ nguyên tính cách/nhịp trò chuyện; hướng dẫn toán và ảnh chỉ được ghép khi đúng ngữ cảnh. Console ghi token và thời gian của từng lượt xAI để theo dõi chi phí thực tế.
-- Grok 4.6 dùng reasoning thích ứng: `low` cho chat/roleplay/trí nhớ/nhạc/ảnh, `medium` cho web/kỹ thuật và `high` cho Study Mode hoặc suy luận nhiều bước.
+- Grok 4.6 dùng reasoning thích ứng: `low` cho chat/roleplay/trí nhớ/nhạc/ảnh, `medium` cho web/kỹ thuật và `high` cho suy luận nhiều bước.
 - `/andanh` chỉ giữ ngữ cảnh tạm trong RAM và không đọc/ghi trí nhớ dài hạn.
 - `/resetmemory` xóa dữ liệu của người gọi; lệnh admin/chủ bot có phạm vi rộng hơn như tên lệnh mô tả.
 
@@ -321,7 +321,7 @@ Peto có thể mirror Discord presence của allowlist nhỏ (mặc định ch�
 
 Khi tạo cache, Peto đo nhanh bằng `ebur128`. Bài có đủ khoảng dư ở đỉnh âm và dải âm lượng phù hợp được chỉnh bằng gain cố định trước khi mã hóa Opus 160 kbps. Với bài sát ngưỡng hoặc cần xử lý động, Peto đo lại bằng `loudnorm` để lấy đúng offset cho mục tiêu −16 LUFS.
 
-Queue, loop, autoplay, 24/7 và phiên nút Study Mode nằm trong RAM nên mất khi restart. Database, playlist, favorites và trí nhớ AI vẫn còn.
+Queue, loop, autoplay và 24/7 nằm trong RAM nên mất khi restart. Database, playlist, favorites và trí nhớ AI vẫn còn.
 
 Khi tìm bài bằng tên hoặc phát một track Spotify, Peto nhớ video YouTube đã chọn trong `music_library.db`. Gõ lại cùng từ khóa (có thể đổi hoa/thường hoặc khoảng trắng) hoặc gửi lại cùng track Spotify sẽ phát từ file Opus nếu file vẫn còn. Nếu cache đã bị dọn, Peto tìm lại và cập nhật kết quả. Với track Spotify ngắn đứng đầu hàng đợi, Peto có thể tìm và tải trước bản YouTube trong lúc phát bài hiện tại. Trình phát dùng lại video đã chọn.
 

@@ -39,7 +39,6 @@ TARGET_LABELS = {
 AI_CAPABILITY_LABELS = {
     "memory": "Trí nhớ cá nhân",
     "web": "Web và đọc liên kết",
-    "study": "Study Mode",
     "image_read": "Đọc ảnh",
     "image_generation": "Tạo và sửa ảnh AI",
     "video": "Đọc video ngắn",
@@ -49,7 +48,6 @@ AI_CAPABILITY_LABELS = {
 AI_ROLE_LABELS = {
     "chat": "Chat AI nói chung",
     "web": "Web",
-    "study": "Study Mode",
     "image": "Đọc/tạo ảnh",
     "video": "Video",
     "music": "Điều khiển nhạc",

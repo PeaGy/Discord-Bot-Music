@@ -115,7 +115,7 @@ class AISelfHelpTests(unittest.IsolatedAsyncioTestCase):
         policy = GuildAIPolicy(guild_id=1, image_generation_enabled=False,
                                image_read_enabled=False, music_enabled=False, web_enabled=False)
         with patch("features.ai_chat.user_memory.is_ai_blacklisted", AsyncMock(return_value=False)):
-            for text in ("Cách dùng Study Mode?", "Gift code dùng sao?", "Làm sao mở nhạc?",
+            for text in ("Gift code dùng sao?", "Làm sao mở nhạc?",
                          "Cách chỉnh ảnh này?", "Cách xóa nền ảnh?",
                          "Peto có lưu playlist không?", "Cách dùng /download https://example.org/test?"):
                 with self.subTest(text=text):

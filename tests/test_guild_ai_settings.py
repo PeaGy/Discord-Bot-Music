@@ -30,7 +30,7 @@ class GuildAISettingsStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(policy.response_mode, "off")
         self.assertFalse(policy.legacy)
         self.assertTrue(policy.memory_enabled)
-        self.assertTrue(policy.study_enabled)
+        self.assertTrue(policy.web_enabled)
 
     async def test_legacy_ensure_keeps_historical_mention_default(self):
         policy = await self.store.ensure(10, legacy=True)
@@ -57,9 +57,9 @@ class GuildAISettingsStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(policy.max_video_seconds, GLOBAL_MAX_VIDEO_SECONDS)
 
         await self.store.set_channels(10, [100, 101, 100])
-        await self.store.set_roles(10, "study", [200, 201, 200])
+        await self.store.set_roles(10, "web", [200, 201, 200])
         self.assertEqual(await self.store.list_channels(10), {100, 101})
-        self.assertEqual(await self.store.list_roles(10, "study"), {200, 201})
+        self.assertEqual(await self.store.list_roles(10, "web"), {200, 201})
 
     async def test_ensure_does_not_rewrite_existing_response_mode(self):
         await self.store.ensure(7, legacy=True)

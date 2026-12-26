@@ -57,12 +57,6 @@ class BrandingRegressionTests(unittest.TestCase):
             "Legacy Tracen/Jukebox branding still present in: " + ", ".join(hits),
         )
 
-    def test_study_mode_export_footer_uses_peto(self):
-        source = (ROOT / "study_mode.py").read_text(encoding="utf-8")
-        self.assertIn('"Peto • Study Mode"', source)
-        self.assertNotIn("Tracen", source)
-        self.assertNotIn("Jukebox", source)
-
 
 if __name__ == "__main__":
     unittest.main()

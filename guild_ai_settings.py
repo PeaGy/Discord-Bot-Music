@@ -20,14 +20,13 @@ load_dotenv()
 AI_CAPABILITIES = (
     "memory",
     "web",
-    "study",
     "image_read",
     "image_generation",
     "video",
     "danbooru",
     "music",
 )
-ROLE_CAPABILITIES = ("chat", "web", "study", "image", "video", "music")
+ROLE_CAPABILITIES = ("chat", "web", "image", "video", "music")
 RESPONSE_MODES = ("mention", "channels", "off")
 
 
@@ -63,7 +62,6 @@ class GuildAIPolicy:
     response_mode: str = "mention"
     memory_enabled: bool = True
     web_enabled: bool = True
-    study_enabled: bool = True
     image_read_enabled: bool = True
     image_generation_enabled: bool = True
     video_enabled: bool = True
@@ -105,7 +103,7 @@ class GuildAISettingsStore:
                     response_mode TEXT NOT NULL DEFAULT 'off',
                     memory_enabled INTEGER NOT NULL DEFAULT 1,
                     web_enabled INTEGER NOT NULL DEFAULT 1,
-                    -- Không còn dùng; giữ cột để schema khớp database cũ.
+                    -- limbus/study không còn dùng; giữ cột để schema khớp database cũ.
                     limbus_enabled INTEGER NOT NULL DEFAULT 1,
                     study_enabled INTEGER NOT NULL DEFAULT 1,
                     image_read_enabled INTEGER NOT NULL DEFAULT 1,
@@ -160,7 +158,6 @@ class GuildAISettingsStore:
             response_mode=str(row["response_mode"]),
             memory_enabled=bool(row["memory_enabled"]),
             web_enabled=bool(row["web_enabled"]),
-            study_enabled=bool(row["study_enabled"]),
             image_read_enabled=bool(row["image_read_enabled"]),
             image_generation_enabled=bool(row["image_generation_enabled"]),
             video_enabled=bool(row["video_enabled"]),

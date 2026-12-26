@@ -119,11 +119,6 @@ class PetoHelpContextTests(unittest.TestCase):
 
         self.assertEqual(peto_help.build_peto_help_context(UnusedTree(), "Hôm nay trời đẹp quá"), "")
 
-    def test_study_section_has_actual_usage_not_only_memory_commands(self):
-        context = peto_help.build_peto_help_context(make_tree(), "Cách dùng Study Mode?")
-        self.assertIn("giải bài này", context)
-        self.assertIn("Gợi ý", context)
-
     def test_answer_cannot_invent_commands_or_private_group_siblings(self):
         tree = make_tree()
         for text in ("Dùng `/skip` nhé", "Dùng `/coupon add` nhé", "Dùng `/coupon nonexistent` nhé"):

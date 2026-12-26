@@ -58,7 +58,6 @@ not part of the normal unit suite.
 - `ytdlp_support.py`: the single compatibility layer for yt-dlp proxy, JS runtime,
   PO-token provider, cookies, client selection, and transient retries.
 - `user_memory.py` / `bot_memory.db`: personal AI history and memory.
-- `study_mode.py`: study detection, formatting, and Discord study controls.
 - `features/coupon_codes.py`: gift-code tracker, DM subscriptions, and BD2 auto-redeem.
 - `features/welcome.py` / `assets/welcome_teto.gif`: member welcome system.
 - `features/presence_tracker.py`: allowlist-only Discord presence snapshots in RAM.
@@ -149,9 +148,9 @@ Never delete or recreate them as a routine fix. Prefer additive migrations such 
 code must degrade gracefully when a production database predates a new table. Use
 transactions, close connections, and preserve WAL compatibility.
 
-Limbus wiki, gacha, Peto Economy, Daily Reset, Project Moon YouTube, and the
-sticker/emoji tools were removed on purpose; do not reintroduce them without an
-explicit product decision. Their databases (`limbus_knowledge.db`,
+Limbus wiki, gacha, Peto Economy, Daily Reset, Project Moon YouTube, the
+sticker/emoji tools, and Study Mode were removed on purpose; do not reintroduce
+them without an explicit product decision. Homework questions are ordinary chat. Their databases (`limbus_knowledge.db`,
 `peto_economy.db`, `daily_reset_notifications.db`, `youtube_notifications.db`) and
 the matching rows/columns in `guild_settings.db` are unused but may still exist in
 production. Leave them in place so the features can be restored.
@@ -189,11 +188,10 @@ test.
   Ordinary requests to rewrite, translate, explain, or continue a conversation
   must not trigger image tools.
 - Keep adaptive reasoning routing: low for ordinary chat/roleplay/memory/music,
-  medium for web/technical work, and high for Study Mode or genuinely
-  multi-step reasoning.
+  medium for web/technical/math work, and high for genuinely multi-step reasoning.
 - Preserve timeouts and bounded retries. A slow upstream request must not block
   unrelated users or wait indefinitely.
-- Study answers use Discord-readable Markdown. Discord does not render LaTeX, so
+- Math and homework answers use Discord-readable Markdown. Discord does not render LaTeX, so
   convert formulas to readable Unicode/plain-text code blocks where appropriate.
 - Do not dump raw tool JSON or search payloads into chat. Grok should
   synthesize an answer and distinguish verified facts from uncertainty.

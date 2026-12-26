@@ -8,7 +8,7 @@ import user_memory
 PRIVATE_GREETING = (
     "🔒 **Cuộc trò chuyện riêng với Peto đã sẵn sàng.**\n\n"
     "Bạn chỉ cần nhắn tin bình thường ở đây, không cần mention bot. "
-    "Ảnh đính kèm và Study Mode vẫn hoạt động.\n\n"
+    "Bạn vẫn gửi được ảnh đính kèm.\n\n"
     "Dùng `/andanh` nếu bạn muốn nội dung chỉ được giữ tạm trong RAM và "
     "không lưu vào cơ sở dữ liệu. Dùng `/resetmemory` để xóa toàn bộ trí nhớ "
     "đã lưu của chính bạn.\n\n"

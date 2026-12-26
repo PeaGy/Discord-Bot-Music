@@ -51,7 +51,7 @@ _TOPICS = (
     _Topic("art_ai", ("personalization",),
            ("personalization", "ca nhan hoa", "tuy chinh cach tra loi", "custom instructions")),
     _Topic("art_ai", ("private", "andanh", "resetmemory"),
-           ("chat", "tro chuyen", "an danh", "tri nho", "bo nho", "ghi nho", "dm", "study mode",
+           ("chat", "tro chuyen", "an danh", "tri nho", "bo nho", "ghi nho", "dm",
             "tao anh", "sua anh", "chinh anh", "xoa nen", "tach nen", "cat anh", "ghep anh", "doi nen",
             "tao hinh", "ve tranh", "ve anh", "edit image", "create image", "generate image", "doc anh", "doc video")),
 )
