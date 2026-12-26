@@ -172,6 +172,13 @@ class ExpressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent.reply.await_args.kwargs["content"], "Đã thêm bài\nvào hàng chờ")
         sent.channel.send.assert_not_awaited()
 
+    async def test_short_chat_leaves_room_for_thinking(self):
+        # The cap counts reasoning: 1000 tokens sometimes left nothing for the reply itself.
+        chat = make_chat()
+        with memory_off():
+            await chat._ask_grok(message(), "roast mình đi", policy=GuildAIPolicy(1, memory_enabled=False))
+        self.assertGreaterEqual(chat._create_response.await_args.kwargs["max_output_tokens"], 3000)
+
     def test_peto_is_a_pear(self):
         self.assertIn("một quả lê. Không có tuổi", SYSTEM_PROMPT)
 

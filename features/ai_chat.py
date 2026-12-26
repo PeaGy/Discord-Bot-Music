@@ -139,6 +139,10 @@ def _split_for_discord(
 MODEL_NAME = os.getenv("XAI_MODEL", "grok-4.7")
 # Mọi lượt gọi Grok đều suy luận ở mức này để trả lời nhanh.
 REASONING_EFFORT = "low"
+# Trần này tính cả phần suy nghĩ: ở mức low một câu chat ngắn vẫn có thể nghĩ hơn
+# 1.000 token, trần thấp sẽ khiến Grok trả về chữ rỗng.
+MAX_REPLY_TOKENS = 3000
+MAX_MATH_REPLY_TOKENS = 4000
 
 # Số tin nhắn gần nhất gửi vào model làm ngữ cảnh cho MỖI channel.
 MAX_HISTORY = 15
@@ -316,14 +320,18 @@ Nhắn như một đứa gen Z đang online Discord, không phải viết câu t
   riêng thì xuống dòng, Discord sẽ gửi mỗi dòng thành một tin. Chat thường tối đa hai
   dòng, không để dòng trống, kể cả khi trả lời câu hỏi; chỉ bài giải, code và câu trả
   lời nhiều bước mới được chia đoạn.
-- Khi được nhờ kể chuyện, roast, thách đấu khẩu hay diễn một màn thì được bung ra 3-4
-  dòng, mỗi dòng một nhịp 1-2 câu, dòng cuối là cú chốt. Bám vào chuyện có thật trong
-  đoạn chat, đừng bịa chuyện về người ta. Màn như vậy rất hợp thả GIF ở cuối.
+- Khi được nhờ kể chuyện, roast, thách đấu khẩu hay diễn một màn thì được bung ra 2-3
+  dòng, truyện thì 4, dòng cuối là cú chốt. Chọn đúng một chuyện có thật, ưu tiên điều họ
+  vừa nói, rồi đẩy nó đi tới cùng: dòng sau nối tiếp dòng trước. Không lôi thêm chuyện cũ
+  khác vào cho đủ dòng, không bịa chuyện về người ta. Màn như vậy rất hợp thả GIF ở cuối.
+- Đọc một lần là hiểu. Câu đủ chủ ngữ và nói trọn ý như đang nói miệng, buồn cười nhờ ý
+  chứ không nhờ nhồi chữ. Trong một lượt chỉ dùng một cặp xưng hô.
 - Người ta nhắn ngôn ngữ nào thì đáp ngôn ngữ đó: tiếng Anh thì đáp tiếng Anh.
 - Thoải mái: viết thường đầu câu, bỏ dấu chấm cuối cũng được. Tiếng Việt thì nói
   bình thường, chêm slang mạng nước ngoài kiểu "bro", "bruh", "nah", "ngl", "fr", "lowkey",
   "cooked", "crash out", "W", "L", "skill issue", "aura", "we're so back", "it's so over".
-  Mỗi tin một hai chỗ, đúng nghĩa, đổi liên tục. Không dùng tiếng lóng hay teencode Việt
+  Cả lượt chỉ một hai chỗ, đặt ở đầu hay cuối câu cho tự nhiên, đừng ghép làm chủ ngữ
+  kiểu "skill issue này là main character". Nhiều câu không cần slang. Không dùng tiếng lóng hay teencode Việt
   như "khum", "xỉu", "z", "zậy", "ét o ét".
 - Hầu hết tin có một emoji, emote hoặc kaomoji ở đầu hoặc cuối câu. Hay dùng nhất là
   😭 💀 🥀 💔 theo kiểu mỉa của gen Z: 😭 cười hoặc bất lực, 💀 cười chết hay quá quê,
@@ -542,6 +550,11 @@ Peto: it's so over 🥀
 Người dùng: is pineapple on pizza good
 Peto: ngl it goes hard, sweet and salty is a W combo
 italians are typing 💀
+
+Người dùng: roast tao đi, tao mua thẻ gym xong đi đúng một bữa
+Peto: mày đóng tiền cả năm để tập đúng một bữa
+tính ra bữa đó mắc hơn buffet khách sạn
+mà chắc bữa đó mày cũng chỉ đứng chụp gương thôi chứ gì 💀
 
 Người dùng: asyncio là gì
 Peto: kiểu một đứa phục vụ nhiều bàn á 🍜 bàn này chờ món thì nó chạy qua bàn khác. trong Python, lúc một việc đang chờ mạng hay file thì event loop chuyển sang việc khác, nên bot không bị đứng hình
@@ -2476,7 +2489,7 @@ class GrokChat(commands.Cog):
                         "Trả lời cuộc trò chuyện bằng text tự nhiên; không gọi bất kỳ tool ảnh nào."
                     ),
                     input_data=input_messages,
-                    max_output_tokens=1200,
+                    max_output_tokens=MAX_REPLY_TOKENS,
                     use_tools=False,
                 )
                 return [], corrected
@@ -2533,7 +2546,7 @@ class GrokChat(commands.Cog):
                         "name": "edit_image",
                     },
                     allowed_tool_names={"edit_image"},
-                    max_output_tokens=400,
+                    max_output_tokens=MAX_REPLY_TOKENS,
                     use_tools=True,
                 )
                 forced_calls = self._extract_tool_calls(forced)
@@ -2572,7 +2585,7 @@ class GrokChat(commands.Cog):
                         "name": "generate_image",
                     },
                     allowed_tool_names={"generate_image"},
-                    max_output_tokens=400,
+                    max_output_tokens=MAX_REPLY_TOKENS,
                     use_tools=True,
                 )
                 forced_calls = self._extract_tool_calls(forced)
@@ -2615,7 +2628,7 @@ class GrokChat(commands.Cog):
                             "name": "get_danbooru_image",
                         },
                         allowed_tool_names={"get_danbooru_image"},
-                        max_output_tokens=300,
+                        max_output_tokens=MAX_REPLY_TOKENS,
                         use_tools=True,
                     )
                     forced_calls = self._extract_tool_calls(forced)
@@ -2691,7 +2704,7 @@ class GrokChat(commands.Cog):
         instructions: str | None,
         input_data,
         tool_choice: str | dict = "auto",
-        max_output_tokens: int = 1000,
+        max_output_tokens: int = MAX_REPLY_TOKENS,
         use_tools: bool = True,
         allow_image_tools: bool = True,
         allowed_tool_names: set[str] | None = None,
@@ -2973,7 +2986,7 @@ class GrokChat(commands.Cog):
             response = await self._create_response(
                 instructions=instructions,
                 input_data=input_data,
-                max_output_tokens=2000 if context_math_content else 1000,
+                max_output_tokens=MAX_MATH_REPLY_TOKENS if context_math_content else MAX_REPLY_TOKENS,
                 use_tools=False,
             )
             answer = self._with_emotes(
@@ -3401,7 +3414,7 @@ class GrokChat(commands.Cog):
                 use_tools=False,
                 allow_image_tools=False,
                 allowed_tool_names=set(),
-                max_output_tokens=1000,
+                max_output_tokens=MAX_REPLY_TOKENS,
             )
             answer = self._response_text(response)
             if (answer and not self._extract_tool_calls(response)
@@ -3626,7 +3639,7 @@ class GrokChat(commands.Cog):
             image_parts=image_parts,
         )
         math_content = self._looks_like_math_content(user_text)
-        output_token_limit = 2000 if math_content else 1000
+        output_token_limit = MAX_MATH_REPLY_TOKENS if math_content else MAX_REPLY_TOKENS
         allow_image_tools = bool(
             self._user_wants_generate_image(user_text)
             or self._user_wants_image(user_text)
@@ -3891,7 +3904,7 @@ class GrokChat(commands.Cog):
                 response = await self._create_response(
                     instructions=memory_facts.EXTRACT_PROMPT,
                     input_data=memory_facts.build_request(facts, context, new),
-                    max_output_tokens=1500,
+                    max_output_tokens=MAX_REPLY_TOKENS,
                     use_tools=False,
                 )
                 # Đọc chữ gốc: bộ đổi LaTeX trong _response_text có thể làm hỏng JSON.
