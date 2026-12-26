@@ -42,6 +42,7 @@ from music.loudness import (
 from music.urls import canonical_youtube_url
 from music.timing import phase_timer, log_phase_timing
 from ytdlp_support import (
+    MUSIC_AUDIO_FORMAT,
     ydl_options_for_player_client,
     youtube_ydl_options,
     take_youtube_download_seed,
@@ -178,7 +179,7 @@ def download_raw_sync(url, raw_outtmpl):
     lossy 2 lần. Giờ chỉ transcode ĐÚNG MỘT LẦN ở normalize_and_encode_sync().
     """
     base_options = youtube_ydl_options({
-        "format": "bestaudio/best",
+        "format": MUSIC_AUDIO_FORMAT,
         "outtmpl": raw_outtmpl,
         "quiet": True,
         "noprogress": True,

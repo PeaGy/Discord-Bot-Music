@@ -15,6 +15,11 @@ from music.urls import canonical_youtube_url
 
 logger = logging.getLogger(__name__)
 
+# Audio-only first. When YouTube withholds it, "best" would be the 1080p HLS video:
+# format 18 carries the same 128 kbps AAC in one small file instead of ~10x the data
+# over hundreds of requests. 93/94 are the smallest HLS versions with that audio.
+MUSIC_AUDIO_FORMAT = "bestaudio/18/93/94/best"
+
 # A download handoff, not a persistent metadata cache. Signed CDN URLs and
 # cookies must never be copied into song dictionaries, SQLite, or logs.
 _DOWNLOAD_SEED_TTL_SECONDS = 120.0

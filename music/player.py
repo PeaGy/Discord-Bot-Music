@@ -34,6 +34,7 @@ from cache_manager import (
     preload_audio,
 )
 from ytdlp_support import (
+    MUSIC_AUDIO_FORMAT,
     audio_fallback_enabled,
     audio_fallback_timeout_seconds,
     extract_info_with_retry,
@@ -67,7 +68,7 @@ def playback_failed_immediately(error, listened_seconds) -> bool:
 # YTDLP & FFMPEG OPTIONS
 # ==============================
 YDL_OPTIONS = youtube_ydl_options({
-    "format": "bestaudio/best",
+    "format": MUSIC_AUDIO_FORMAT,
     "quiet": True,
     "noplaylist": True,
     "default_search": "ytsearch",

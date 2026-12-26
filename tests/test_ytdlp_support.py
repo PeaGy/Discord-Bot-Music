@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from ytdlp_support import (
+    MUSIC_AUDIO_FORMAT,
     audio_fallback_enabled,
     audio_fallback_timeout_seconds,
     audius_fallback_enabled,
@@ -22,6 +23,41 @@ from ytdlp_support import (
     youtube_ydl_options,
     youtube_ydl_routes,
 )
+
+
+class MusicAudioFormatTests(unittest.TestCase):
+    """YouTube sometimes offers no audio-only file; never pull 1080p video for a song."""
+
+    HLS = [("91", 144, "mp4a.40.5"), ("93", 360, "mp4a.40.2"), ("94", 480, "mp4a.40.2"), ("96", 1080, "mp4a.40.2")]
+
+    def pick(self, *format_ids):
+        import yt_dlp
+
+        catalog = {
+            name: {"format_id": name, "ext": "mp4", "vcodec": "avc1", "acodec": codec, "height": height,
+                   "protocol": "m3u8_native", "url": f"https://example.org/{name}"}
+            for name, height, codec in self.HLS
+        }
+        catalog["18"] = {"format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a.40.2",
+                         "height": 360, "protocol": "https", "url": "https://example.org/18"}
+        catalog["251"] = {"format_id": "251", "ext": "webm", "vcodec": "none", "acodec": "opus", "abr": 131,
+                          "protocol": "https", "url": "https://example.org/251"}
+        with yt_dlp.YoutubeDL({"quiet": True, "format": MUSIC_AUDIO_FORMAT}) as ydl:
+            info = ydl.process_ie_result(
+                {"id": "x", "title": "x", "extractor": "t", "formats": [catalog[name] for name in format_ids]},
+                download=False,
+            )
+        return info["format_id"]
+
+    def test_audio_only_still_wins(self):
+        self.assertEqual(self.pick("91", "18", "93", "96", "251"), "251")
+
+    def test_small_file_replaces_full_hd_video(self):
+        self.assertEqual(self.pick("91", "18", "93", "94", "96"), "18")
+        self.assertEqual(self.pick("91", "93", "94", "96"), "93")
+
+    def test_anything_playable_is_still_accepted(self):
+        self.assertEqual(self.pick("91"), "91")
 
 
 class YoutubeYdlOptionsTests(unittest.TestCase):

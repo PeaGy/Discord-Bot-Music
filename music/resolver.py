@@ -7,6 +7,7 @@ from cache_manager import find_cached_audio_path
 from music.spotify import get_spotify_info, is_spotify_url
 from music.urls import canonical_youtube_url
 from ytdlp_support import (
+    MUSIC_AUDIO_FORMAT,
     audio_fallback_enabled,
     extract_info_with_retry,
     is_transient_ytdlp_error,
@@ -90,7 +91,7 @@ def get_song_info(query: str):
         audio_fallback_enabled() and not is_soundcloud_url(query)
     )
     options = youtube_ydl_options(
-        {"format": "bestaudio/best", "quiet": True, "noplaylist": True}
+        {"format": MUSIC_AUDIO_FORMAT, "quiet": True, "noplaylist": True}
     )
     direct_fallback_eligible = bool(
         not is_soundcloud_url(query)

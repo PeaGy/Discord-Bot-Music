@@ -19,7 +19,7 @@ from music.download import (
     remove_download_bundle,
     youtube_download_attempt_specs,
 )
-from ytdlp_support import ydl_options_for_player_client, youtube_ydl_options, youtube_ydl_routes
+from ytdlp_support import MUSIC_AUDIO_FORMAT, ydl_options_for_player_client, youtube_ydl_options, youtube_ydl_routes
 
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ def _download_long_audio_sync(url, player_client=None, route_name=None):
     prefix = os.path.join(LONG_AUDIO_TEMP_DIR, f"long_{token}_")
     outtmpl = f"{prefix}%(id)s.%(ext)s"
     ydl_opts = youtube_ydl_options({
-        "format": "bestaudio[acodec^=opus]/bestaudio/best",
+        "format": f"bestaudio[acodec^=opus]/{MUSIC_AUDIO_FORMAT}",
         "outtmpl": outtmpl,
         "quiet": True,
         "noprogress": True,
