@@ -189,6 +189,50 @@ class HomeChannelTests(unittest.IsolatedAsyncioTestCase):
         await self.handle(chat, message, ("hả", None, None), must_reply=False)
         chat._ask_grok.assert_not_awaited()
 
+    async def run_for_real(self, chat, messages, output):
+        """Chỉ giả Discord, database và Grok; mọi bước ở giữa là code thật."""
+        chat.ai_settings.role_map.return_value = {}
+        chat._create_response = AsyncMock(return_value=SimpleNamespace(output_text=output, output=[]))
+        channel = messages[-1].channel
+
+        async def history(*, limit, before, oldest_first):
+            for item in list(reversed(messages))[:limit]:
+                if before is None or item.id < before.id:
+                    yield item
+
+        channel.history = history
+        channel.permissions_for = lambda _: SimpleNamespace(view_channel=True, read_message_history=True)
+        for item in messages:
+            item.channel, item.clean_content = channel, item.content
+            item.guild.emojis, item.guild.me = [], None
+        with patch.multiple(
+            "features.ai_chat.user_memory", is_anonymous_mode=AsyncMock(return_value=False),
+            get_history=AsyncMock(return_value=[]), get_summary=AsyncMock(return_value=None),
+            get_relevant_explicit_memories=AsyncMock(return_value=[]), add_message=AsyncMock(),
+            increment_message_count=AsyncMock(return_value=1),
+            get_bot_response_provenance=AsyncMock(return_value={}),
+            record_bot_response_provenance=AsyncMock(),
+        ), patch.object(chat, "_active_personalization", AsyncMock(return_value=None)):
+            await self.run_messages(chat, *messages)
+        return channel, chat._create_response.await_args.kwargs["instructions"]
+
+    async def test_whole_path_from_message_to_answer(self):
+        chat = make_chat()
+        channel, instructions = await self.run_for_real(
+            chat, [make_message("ok", user=3), make_message("yo peto", message_id=2)], "yo 🍐"
+        )
+        self.assertEqual(channel.send.await_args.kwargs["content"], "yo 🍐")
+        self.assertIn("U3 (user_id=3): ok", instructions)
+        self.assertIn("U2 (user_id=2): yo peto", instructions)
+
+    async def test_channel_summary_on_mention_reads_the_channel(self):
+        chat = make_chat(mode="mention", channels=())
+        messages = [make_message("mai đi biển", user=3),
+                    make_message("<@900> tóm tắt kênh này đi", message_id=2, mentions=[PETO])]
+        channel, instructions = await self.run_for_real(chat, messages, "rủ nhau đi biển")
+        messages[-1].reply.assert_awaited_once()
+        self.assertIn("mai đi biển", instructions)
+
     async def ask(self, output, *, must_reply=False, error=None):
         chat = make_chat()
         chat._expression_prompt = MagicMock(return_value="")

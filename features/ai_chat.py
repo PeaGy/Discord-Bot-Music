@@ -1471,7 +1471,7 @@ class GrokChat(commands.Cog):
             logger.info("Không đủ quyền đọc ngữ cảnh channel=%s", message.channel.id)
             return ""
         messages.reverse()
-        return self._format_message_context(
+        return await self._format_message_context(
             messages,
             heading="## Ngữ cảnh gần đây trong kênh hiện tại",
         )
