@@ -45,6 +45,8 @@ _TOPICS = (
     _Topic("games", ("coupon codes", "coupon subscribe", "coupon unsubscribe", "coupon subscriptions",
                       "coupon history", "coupon preferences", "coupon used"),
            ("coupon", "gift code", "auto redeem", "auto-redeem", "tu nhap code", "nhan code")),
+    _Topic("moderation", ("warn", "unwarn", "jail", "unjail", "mute", "unmute", "hoso"),
+           ("moderation", "bo tu", "nha tu", "vao tu", "ra tu", "tu nhan", "cam noi", "phat gay", "ho so")),
     _Topic("media", ("download",), ("tai nhac", "tai video", "tai media", "download", "tai mp3", "tai mp4", "tai anh tiktok")),
     _Topic("art_ai", ("art", "wallpaper", "artecchi", "artnsfw", "artinfo", "saucy"),
            ("danbooru", "fanart", "wallpaper", "nguon anh", "tim anh")),

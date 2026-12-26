@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from commands.moderation import missing_permissions
 from features.coupon_codes import GAMES as COUPON_GAMES
 from guild_ai_settings import (
     AI_CAPABILITIES,
@@ -25,6 +26,7 @@ from guild_feature_toggles import (
     GuildFeatureToggleStore,
 )
 from guild_settings import GuildNotification, GuildSettingsStore
+from moderation import ModerationSettings, ModerationStore
 
 
 logger = logging.getLogger(__name__)
@@ -58,12 +60,14 @@ HUB_CATEGORY_ORDER = (
     "chat_ai",
     "media",
     "art",
+    "moderation",
     "notifications",
 )
 HUB_CATEGORY_LABELS = {
     "chat_ai": "Chat AI",
     "media": "Media",
     "art": "Art",
+    "moderation": "Moderation",
     "notifications": "Notifications",
 }
 
@@ -828,6 +832,186 @@ class MediaSettingsView(discord.ui.View):
         await self.replace(interaction)
 
 
+class ModerationRoleSelect(discord.ui.RoleSelect):
+    def __init__(self, panel: "ModerationSettingsView"):
+        self.panel = panel
+        super().__init__(
+            placeholder="Chọn role mod (bỏ chọn hết để xóa)",
+            min_values=0,
+            max_values=5,
+            default_values=[
+                discord.SelectDefaultValue(
+                    id=role_id, type=discord.SelectDefaultValueType.role
+                )
+                for role_id in panel.mod_role_ids[:5]
+            ],
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        role_ids = [int(role.id) for role in self.values]
+        if self.panel.guild_id in role_ids:
+            return await interaction.response.send_message(
+                "❌ Cho `@everyone` làm mod thì loạn mất. Chọn role khác nha.", ephemeral=True
+            )
+        await self.panel.store.set_mod_roles(self.panel.guild_id, role_ids)
+        await self.panel.replace(interaction)
+
+
+class ModerationSettingsView(discord.ui.View):
+    """Bật/tắt mod vui, chọn role mod và xây nhà tù."""
+
+    def __init__(
+        self,
+        cog: "Settings",
+        guild: discord.Guild,
+        user_id: int,
+        settings: ModerationSettings,
+    ):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.store = cog.moderation_store
+        self.guild = guild
+        self.guild_id = int(guild.id)
+        self.user_id = int(user_id)
+        self.settings = settings
+        # Role đã xóa mà còn đưa vào menu thì Discord từ chối cả bảng.
+        self.mod_role_ids = [
+            role_id for role_id in settings.mod_role_ids if guild.get_role(role_id)
+        ]
+        self.role = guild.get_role(settings.jail_role_id) if settings.jail_role_id else None
+        self.channel = (
+            guild.get_channel(settings.jail_channel_id) if settings.jail_channel_id else None
+        )
+        self.add_item(ModerationRoleSelect(self))
+        self.toggle.label = "Tắt moderation" if settings.enabled else "Bật moderation"
+        self.toggle.style = (
+            discord.ButtonStyle.danger if settings.enabled else discord.ButtonStyle.success
+        )
+        if self.role and self.channel:
+            self.build.label = "Kiểm tra lại nhà tù"
+            self.build.style = discord.ButtonStyle.secondary
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Hãy mở bảng `/settings moderation` của riêng bạn.", ephemeral=True
+            )
+            return False
+        if interaction.guild_id != self.guild_id or not (
+            can_manage_guild(interaction) or await self.cog.bot.is_owner(interaction.user)
+        ):
+            await interaction.response.send_message(
+                "❌ Bạn cần quyền **Manage Server** để thay đổi cấu hình này.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def build_embed(self) -> discord.Embed:
+        if self.role and self.channel:
+            jail = f"🟢 {self.channel.mention} · role {self.role.mention}"
+        elif self.settings.jail_role_id:
+            jail = "🟡 Thiếu role hoặc kênh, bấm **Xây nhà tù** để làm lại"
+        else:
+            jail = "⚫ Chưa xây"
+        mods = " ".join(f"<@&{role_id}>" for role_id in self.mod_role_ids)
+        lines = [
+            f"**Trạng thái:** {_status_dot(self.settings.enabled)}",
+            f"**Nhà tù:** {jail}",
+            f"**Role mod:** {mods or 'Chưa chọn'} (ai có quyền Timeout Members cũng dùng được)",
+            "",
+            "`/warn` phát gậy, đủ 3 gậy vào tù 10 phút · `/jail` bỏ tù · "
+            "`/mute` cấm nói · `/hoso` xem lý lịch",
+        ]
+        missing = missing_permissions(self.guild)
+        if missing:
+            lines += ["", f"⚠️ Peto đang thiếu quyền: **{', '.join(missing)}**"]
+        elif self.role and self.role >= self.guild.me.top_role:
+            lines += ["", f"⚠️ Kéo role của Peto lên trên {self.role.mention} thì mới nhốt được."]
+        lines += [
+            "",
+            "-# Discord không cho nhốt hay cấm nói chủ server và người có Administrator. "
+            "Muốn bỏ nhà tù thì xóa role và kênh đó đi là xong.",
+        ]
+        embed = discord.Embed(
+            title="⛓️ Moderation cho vui",
+            description="\n".join(lines),
+            color=0x57F287 if self.settings.enabled else 0xED4245,
+        )
+        embed.set_footer(
+            text="Chỉ người có quyền Manage Server hoặc chủ bot mới thay đổi được."
+        )
+        return embed
+
+    async def replace(self, interaction: discord.Interaction) -> None:
+        view = await self.cog.create_moderation_view(self.guild, self.user_id)
+        await interaction.response.edit_message(embed=await view.build_embed(), view=view)
+
+    @discord.ui.button(label="Xây nhà tù", emoji="⛓️", style=discord.ButtonStyle.primary, row=1)
+    async def build(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        del button
+        missing = [name for name in missing_permissions(self.guild) if name != "Timeout Members"]
+        if missing:
+            return await interaction.response.send_message(
+                f"❌ Peto cần thêm quyền **{', '.join(missing)}** để xây nhà tù.", ephemeral=True
+            )
+        cog = self.cog.bot.get_cog("Moderation")
+        if cog is None:
+            return await interaction.response.send_message(
+                "❌ Moderation chưa sẵn sàng, thử lại sau nha.", ephemeral=True
+            )
+        # Server nhiều kênh có thể mất cả phút vì Discord giới hạn tốc độ.
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            result = await cog.build_jail(self.guild, interaction.user.id)
+        except discord.HTTPException as error:
+            logger.warning("Xây nhà tù guild=%s thất bại: %s", self.guild_id, error)
+            return await interaction.followup.send(
+                f"❌ Discord không cho xây: `{str(error)[:300]}`", ephemeral=True
+            )
+        view = await self.cog.create_moderation_view(self.guild, self.user_id)
+        if interaction.message is not None:
+            try:
+                await interaction.followup.edit_message(
+                    interaction.message.id, embed=await view.build_embed(), view=view
+                )
+            except discord.HTTPException as error:
+                logger.warning("Không cập nhật được bảng moderation: %s", error)
+        await interaction.followup.send(
+            describe_jail_build(result),
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @discord.ui.button(label="Tắt moderation", emoji="🔁", style=discord.ButtonStyle.danger, row=1)
+    async def toggle(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        del button
+        await self.store.set_enabled(
+            self.guild_id, not self.settings.enabled, interaction.user.id
+        )
+        await self.replace(interaction)
+
+
+def describe_jail_build(result) -> str:
+    def names(channels) -> str:
+        shown = ", ".join(channel.mention for channel in channels[:15])
+        return shown + (f" và {len(channels) - 15} kênh nữa" if len(channels) > 15 else "")
+
+    lines = [
+        f"✅ Nhà tù sẵn sàng: {result.channel.mention}, role {result.role.mention}.",
+        f"Đã ẩn **{result.locked}** kênh với tù nhân.",
+    ]
+    if result.failed:
+        lines.append(f"⚠️ Không chỉnh được quyền ở: {names(result.failed)}")
+    if result.leaks:
+        lines.append(
+            "⚠️ Các kênh này mở riêng cho một số role hoặc người, nên tù nhân thuộc nhóm đó "
+            f"**vẫn thấy**: {names(result.leaks)}"
+        )
+    return "\n".join(lines)[:2000]
+
+
 class FeaturesHubSelect(discord.ui.Select):
     """Pick a category to open its specialized panel."""
 
@@ -841,6 +1025,7 @@ class FeaturesHubSelect(discord.ui.Select):
                     "chat_ai": "Mở /settings ai",
                     "media": "Mở /settings media",
                     "art": "Mở /settings art",
+                    "moderation": "Mở /settings moderation",
                     "notifications": "Chọn đích thông báo",
                 }[key],
             )
@@ -926,6 +1111,11 @@ class FeaturesHubView(discord.ui.View):
             )
         if category == "media":
             view = await self.cog.create_media_view(self.guild_id, self.user_id)
+            return await interaction.response.edit_message(
+                embed=await view.build_embed(), view=view
+            )
+        if category == "moderation":
+            view = await self.cog.create_moderation_view(interaction.guild, self.user_id)
             return await interaction.response.edit_message(
                 embed=await view.build_embed(), view=view
             )
@@ -1051,6 +1241,7 @@ class Settings(commands.Cog):
         self.store = GuildSettingsStore()
         self.ai_store = GuildAISettingsStore()
         self.feature_store = GuildFeatureToggleStore()
+        self.moderation_store = ModerationStore()
         self._ai_guilds_seeded = False
         self._art_guilds_seeded = False
         self._media_guilds_seeded = False
@@ -1059,6 +1250,7 @@ class Settings(commands.Cog):
         await self.store.init()
         await self.ai_store.init()
         await self.feature_store.init()
+        await self.moderation_store.init()
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
@@ -1183,6 +1375,12 @@ class Settings(commands.Cog):
         toggle = await self.feature_store.ensure(guild_id, ART_CATEGORY)
         return ArtSettingsView(self, guild_id, user_id, toggle)
 
+    async def create_moderation_view(
+        self, guild: discord.Guild, user_id: int
+    ) -> ModerationSettingsView:
+        settings = await self.moderation_store.settings(guild.id)
+        return ModerationSettingsView(self, guild, user_id, settings)
+
     async def create_media_view(self, guild_id: int, user_id: int) -> MediaSettingsView:
         download_toggle = await self.feature_store.ensure(guild_id, MEDIA_CATEGORY)
         embeds_toggle = await self.feature_store.ensure(
@@ -1223,6 +1421,12 @@ class Settings(commands.Cog):
         enabled = await self.feature_store.is_enabled(guild_id, ART_CATEGORY)
         return _status_dot(enabled)
 
+    async def describe_moderation_status(self, guild_id: int) -> str:
+        settings = await self.moderation_store.settings(guild_id)
+        if settings.enabled and not (settings.jail_role_id and settings.jail_channel_id):
+            return "🟡 Đang bật, chưa xây nhà tù"
+        return _status_dot(settings.enabled)
+
     async def describe_notifications_status(self, guild_id: int) -> str:
         rows = _iter_notification_targets()
         enabled = 0
@@ -1241,11 +1445,13 @@ class Settings(commands.Cog):
         chat_line, chat_on = await self.describe_chat_ai_status(guild_id)
         media_summary = (await self.describe_media_status(guild_id)).split("\n", 1)[0]
         art_line = await self.describe_art_status(guild_id)
+        moderation_line = await self.describe_moderation_status(guild_id)
         notif_line = await self.describe_notifications_status(guild_id)
         status_lines = [
             f"**Chat AI:** {chat_line}",
             f"**Media:** {media_summary}",
             f"**Art (Danbooru `/art*`):** {art_line}",
+            f"**Moderation:** {moderation_line}",
             f"**Notifications:** {notif_line}",
         ]
         return FeaturesHubView(
@@ -1322,6 +1528,18 @@ class Settings(commands.Cog):
         view = await self.create_media_view(
             int(interaction.guild_id), interaction.user.id
         )
+        await interaction.response.send_message(
+            embed=await view.build_embed(), view=view, ephemeral=True
+        )
+
+    @settings.command(
+        name="moderation",
+        description="Mod cho vui: xây nhà tù, chọn role mod, bật/tắt",
+    )
+    async def moderation(self, interaction: discord.Interaction) -> None:
+        if not await self._allowed(interaction):
+            return
+        view = await self.create_moderation_view(interaction.guild, interaction.user.id)
         await interaction.response.send_message(
             embed=await view.build_embed(), view=view, ephemeral=True
         )

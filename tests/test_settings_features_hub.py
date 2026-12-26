@@ -23,6 +23,7 @@ from guild_feature_toggles import (
     GuildFeatureToggleStore,
 )
 from guild_settings import GuildSettingsStore
+from moderation import ModerationStore
 
 
 class FeaturesHubTests(unittest.IsolatedAsyncioTestCase):
@@ -34,6 +35,8 @@ class FeaturesHubTests(unittest.IsolatedAsyncioTestCase):
         self.cog.store = GuildSettingsStore(root / "guild-settings.db")
         self.cog.ai_store = GuildAISettingsStore(root / "guild-ai.db")
         self.cog.feature_store = GuildFeatureToggleStore(root / "guild-features.db")
+        self.cog.moderation_store = ModerationStore(root / "moderation.db")
+        await self.cog.moderation_store.init()
         await self.cog.store.init()
         await self.cog.ai_store.init()
         await self.cog.feature_store.init()
@@ -60,12 +63,13 @@ class FeaturesHubTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(view, FeaturesHubView)
         self.assertEqual(
             list(HUB_CATEGORY_ORDER),
-            ["chat_ai", "media", "art", "notifications"],
+            ["chat_ai", "media", "art", "moderation", "notifications"],
         )
         for label in (
             "Chat AI",
             "Media",
             "Art (Danbooru",
+            "Moderation",
             "Notifications",
         ):
             self.assertIn(label, description)

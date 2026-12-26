@@ -160,6 +160,12 @@ class HelpDropdown(discord.ui.View):
                 value="games",
             ),
             discord.SelectOption(
+                label="Moderation",
+                description="Phát gậy, cấm nói và nhà tù",
+                emoji="⛓️",
+                value="moderation",
+            ),
+            discord.SelectOption(
                 label="Tải media",
                 description="Tải TikTok, YouTube và X",
                 emoji="📥",
@@ -199,6 +205,7 @@ class Help(commands.Cog):
                 "🎵 **Lệnh âm nhạc** — Phát nhạc, hàng đợi và voice\n"
                 "🎨 **Art & AI** — Danbooru, Peto và bộ nhớ hội thoại\n"
                 "🎮 **Game** — Gift Code và cấu hình server\n"
+                "⛓️ **Moderation** — Phát gậy, cấm nói và bỏ tù cho vui\n"
                 "📥 **Tải media** — TikTok video/ảnh, YouTube MP3/MP4 và X video/ảnh/GIF\n\n"
                 "Chọn một danh mục trong menu bên dưới để xem chi tiết."
             ),

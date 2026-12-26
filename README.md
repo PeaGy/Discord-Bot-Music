@@ -30,7 +30,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 ### 🤖Trợ lý AI
 
 - Server mới mời Peto mặc định **tắt Chat AI**; quản trị viên bật bằng `/settings ai`. Server đã có bot giữ nguyên cấu hình cũ. Lệnh Danbooru `/art*` dùng công tắc riêng `/settings art`.
-- `/settings features` — bảng tổng quan (Manage Server) xem trạng thái Chat AI / Media / Art / Notifications và mở bảng chi tiết. Nhạc không có công tắc tắt.
+- `/settings features` — bảng tổng quan (Manage Server) xem trạng thái Chat AI / Media / Art / Moderation / Notifications và mở bảng chi tiết. Nhạc không có công tắc tắt.
 - Khi Chat AI đang bật: nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
 - Hỗ trợ tìm thông tin trên web, đọc link, ảnh và video ngắn tối đa 2 phút; tạo/sửa ảnh khi được yêu cầu.
 - Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
@@ -47,6 +47,14 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 - Xem code còn hiệu lực, đánh dấu code đã dùng và đăng ký DM khi có code mới, sắp hết hạn hoặc bản tổng hợp tuần.
 - Brown Dust 2 hỗ trợ tự nhập code qua BD2 Pulse bằng nickname; không cần cung cấp mật khẩu game.
+
+### ⛓️Moderation cho vui
+
+- Mod phát gậy (`/warn`), cấm nói (`/mute`) hoặc bỏ tù (`/jail`) bạn bè. Đủ 3 gậy là vào tù 10 phút. `/hoso` hiện thẻ lý lịch của bất kỳ ai, kèm tiền án và lý do mod đã ghi.
+- Tù nhân chỉ còn thấy kênh nhà tù và tự được thả khi hết giờ, kể cả sau khi Peto khởi động lại. Thoát server rồi vào lại vẫn phải ngồi tiếp.
+- Mở `/settings moderation` và bấm **Xây nhà tù**: Peto tạo role, kênh và ẩn các kênh khác với tù nhân. Role cũ của tù nhân được giữ nguyên.
+- Peto cần **Manage Roles**, **Manage Channels**, **Timeout Members**. Không nhốt được chủ server và người có Administrator; kênh mở riêng cho một role thì tù nhân có role đó vẫn thấy.
+- Peto chỉ phạt khi mod dùng lệnh; chat với AI không phạt hay thả được ai.
 
 ### 🖼️Danbooru
 
@@ -252,12 +260,24 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 
 | Lệnh | Chức năng |
 | --- | --- |
-| `/settings features` | Tổng quan trạng thái Chat AI, Media, Art và Notifications; mở bảng chi tiết. Manage Server; ephemeral. Không có công tắc tắt nhạc. |
+| `/settings features` | Tổng quan trạng thái Chat AI, Media, Art, Moderation và Notifications; mở bảng chi tiết. Manage Server; ephemeral. Không có công tắc tắt nhạc. |
 | `/settings notifications <feature> <target>` | Chọn kênh, role và bật/tắt thông báo gift code theo game. |
 | `/settings ai [capability]` | Bật/tắt Chat AI, chọn kênh/role, chế độ trò chuyện, các khả năng và giới hạn chống spam. Server mới mời mặc định tắt Chat AI. |
 | `/settings art` | Bật/tắt lệnh Danbooru `/art*` trên server. Mặc định bật trên server mới; không phụ thuộc Chat AI. |
 | `/settings media` | Bật/tắt `/download` và social embed (Pixiv / X·Twitter / Instagram) trên server. Hai công tắc độc lập; mặc định bật trên server mới. |
+| `/settings moderation` | Xây nhà tù, chọn role mod và bật/tắt moderation. Báo quyền Peto còn thiếu. |
 | `/resetmemoryall` | Xóa lịch sử AI trong server hiện tại; giữ trí nhớ cá nhân dùng chung và dữ liệu ở nơi khác. |
+
+### Moderation
+
+Dùng được khi có quyền **Timeout Members** hoặc role mod đã chọn. Thời gian viết kiểu `10m`, `2 giờ`, `1 ngày` (mặc định 10 phút, tối đa 28 ngày).
+
+| Lệnh | Chức năng |
+| --- | --- |
+| `/warn <member> [reason]` · `/unwarn <member>` | Phát hoặc gỡ một gậy; đủ 3 gậy vào tù 10 phút. |
+| `/jail <member> [duration] [reason]` · `/unjail <member>` | Bỏ tù hoặc thả sớm. |
+| `/mute <member> [duration] [reason]` · `/unmute <member>` | Cấm nói bằng timeout của Discord hoặc cho nói lại. |
+| `/hoso [member]` | Xem thẻ lý lịch kèm tiền án; ai cũng dùng được. |
 
 ### Công cụ dành cho chủ bot
 
@@ -320,6 +340,7 @@ Peto có thể mirror Discord presence của allowlist nhỏ (mặc định ch�
 | `music_library.db` | Favorites, playlist và lịch sử nghe |
 | `coupon_codes.db` | Gift code, hồ sơ nickname/UID, lịch sử redeem, đăng ký DM và trạng thái chống gửi trùng |
 | `guild_settings.db` | Notification và chính sách AI riêng theo `guild_id` |
+| `moderation.db` | Cài đặt moderation, án tích và tù nhân đang ngồi tù theo server |
 | `audio_cache/` | Cache âm thanh đã xử lý |
 | `temp_downloads/` | File tải tạm thời |
 

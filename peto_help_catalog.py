@@ -17,7 +17,8 @@ HELP_CATEGORIES: dict[str, tuple[str, str]] = {
             "❤️ **Thư viện cá nhân:** Lưu favorites, playlist và lịch sử nghe.\n"
             "🤖 **Peto AI:** Trò chuyện, xem ảnh, xem video, tìm web và ghi nhớ những gì bạn nói.\n"
             "🎨 **Danbooru:** Tìm anime art, wallpaper và xem thông tin post.\n"
-            "👋 **Welcome:** Chào thành viên mới. \n\n"
+            "👋 **Welcome:** Chào thành viên mới. \n"
+            "⛓️ **Moderation:** Phát gậy, cấm nói và bỏ tù bạn bè cho vui.\n\n"
             "Original code by Eva Music Bot, inspired by Lara Bot. "
             "Thanks to Ryuz-V.\n\n"
             "Created by **PeaGy**"
@@ -131,8 +132,8 @@ HELP_CATEGORIES: dict[str, tuple[str, str]] = {
         "🎮 Game & cấu hình server",
         (
             "**Cấu hình server**\n"
-            "`/settings features` — Tổng quan bật/tắt Chat AI, Media, Art "
-            "và Notifications (Manage Server; tin riêng).\n"
+            "`/settings features` — Tổng quan bật/tắt Chat AI, Media, Art, "
+            "Moderation và Notifications (Manage Server; tin riêng).\n"
             "`/settings notifications` — Quản trị viên chọn kênh, role và "
             "bật/tắt thông báo gift code riêng cho server (cần Manage Server).\n"
             "`/settings ai [capability]` — Bật/tắt **Chat AI**, chọn kênh/role, "
@@ -155,6 +156,28 @@ HELP_CATEGORIES: dict[str, tuple[str, str]] = {
             "thống hỗ trợ Brown Dust 2, NIKKE và Blue Archive. UID/nickname là tùy "
             "chọn riêng tư; Peto không lưu mật khẩu/token game. Auto-redeem hiện "
             "chỉ có BD2 và dùng endpoint bên thứ ba BD2 Pulse."
+        ),
+    ),
+    "moderation": (
+        "⛓️ Moderation cho vui",
+        (
+            "**Lệnh cho mod**\n"
+            "`/warn <member> [reason]` — Phát một gậy; đủ 3 gậy là vào tù 10 phút rồi đếm lại\n"
+            "`/unwarn <member>` — Gỡ gậy gần nhất\n"
+            "`/jail <member> [duration] [reason]` — Bỏ tù: chỉ còn thấy kênh nhà tù, hết giờ tự ra\n"
+            "`/unjail <member>` — Ân xá, thả sớm\n"
+            "`/mute <member> [duration] [reason]` — Cấm nói một lúc, vẫn đọc được chat\n"
+            "`/unmute <member>` — Cho nói lại\n"
+            "Thời gian viết kiểu `10m`, `2 giờ`, `1 ngày`; bỏ trống là 10 phút, tối đa 28 ngày.\n\n"
+            "**Ai cũng dùng được**\n"
+            "`/hoso [member]` — Xem thẻ lý lịch: mấy gậy, mấy lần đi tù, tội gì\n\n"
+            "**Cài đặt**\n"
+            "`/settings moderation` — Xây nhà tù, chọn role mod, bật/tắt (Manage Server). "
+            "Mod là người có quyền Timeout Members hoặc role mod đã chọn.\n"
+            "Peto cần **Manage Roles**, **Manage Channels** và **Timeout Members**.\n\n"
+            "Discord không cho nhốt hay cấm nói chủ server và người có Administrator. "
+            "Vượt ngục bằng cách thoát server rồi vào lại sẽ bị nhốt tiếp. "
+            "Peto không tự phạt ai khi trò chuyện, và nhờ Peto thả ra cũng không được."
         ),
     ),
     "media": (

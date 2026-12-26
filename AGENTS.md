@@ -66,6 +66,9 @@ not part of the normal unit suite.
   `/api/presence/health` and `/api/presence/users/{id}` for peagy.com via Caddy.
 - `guild_settings.py` / `guild_settings.db`: per-guild notification channels,
   roles, enablement, and legacy `.env` fallback handling.
+- `moderation.py` / `moderation.db`: playful moderation storage, wording, and permission rules;
+  `commands/moderation.py` holds the commands, jail building, and release loop; `record_card.py` draws
+  the `/hoso` card with system fonts (blocking Pillow work, always call it in a thread).
 - `tests/`: offline-first unit and regression tests.
 - `scripts/manual/`: opt-in diagnostics that may contact external services.
 
@@ -142,6 +145,7 @@ These files contain real user or operational state:
 - `music_library.db`: favorites, playlists, listening history;
 - `coupon_codes.db`: codes, voluntary UID/nickname profiles, redeem history;
 - `guild_settings.db`: per-guild public notification destinations and roles;
+- `moderation.db`: per-guild moderation settings, case history, and current inmates;
 - `audio_cache/`: normalized audio files.
 
 Never delete or recreate them as a routine fix. Prefer additive migrations such as
@@ -224,6 +228,15 @@ test.
   synthesize an answer and distinguish verified facts from uncertainty.
 - Owner-only blacklist and destructive memory commands must remain owner/admin
   restricted at both the UI and handler levels.
+
+## Moderation invariants
+
+- It is for fun among friends: warn, mute, and jail only. Kick, ban, word filters, and anti-nuke were left
+  out on purpose. Peto acts only on a moderator's command and the AI has no moderation tool.
+- Jailing adds one role and never removes the member's other roles. Save the inmate row before adding the
+  role and delete it only after removing the role, so nobody stays locked in after a crash.
+- Administrators and the server owner cannot be jailed or muted by Discord; explicit channel allows for
+  another role beat the jail role, so report those channels instead of claiming they are hidden.
 
 ## Game notifications
 
