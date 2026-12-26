@@ -1005,6 +1005,10 @@ def describe_jail_build(result) -> str:
     if result.failed:
         lines.append(f"⚠️ Không chỉnh được quyền ở: {names(result.failed)}")
     lines.append(
+        "Trong nhà tù chỉ tù nhân, role mod và admin chat được; người khác chỉ vào xem. "
+        "Tù nhân tag Peto thì mình làm ngơ, gõ lệnh bot cũng không được."
+    )
+    lines.append(
         "Kênh nào mở riêng cho một role thì lúc bỏ tù Peto khóa thêm cho đúng người đó, ra tù trả lại như cũ."
     )
     return "\n".join(lines)[:2000]

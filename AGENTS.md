@@ -239,6 +239,8 @@ test.
 - Explicit channel allows for another role beat the jail role, so channels an inmate can still see get a
   personal overwrite. They are detected at jail time (never hardcoded) and recorded in `moderation_locks`
   with the previous value; releasing must restore it, retry failures, and leave other overwrites alone.
+- Peto posts in the jail but ignores inmates: `GrokChat._is_jailed` drops their mentions silently, and the
+  jail role cannot use application commands there. Visitors can read the jail but not talk.
 
 ## Game notifications
 

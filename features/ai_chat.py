@@ -3169,6 +3169,9 @@ class GrokChat(commands.Cog):
             guild_key = -int(message.author.id)
             in_home_channel = False
         else:
+            # Im hẳn, kể cả câu từ chối, để tù nhân không có gì mà spam.
+            if explicit_trigger and await self._is_jailed(message):
+                return
             policy = await self.ai_settings.ensure(int(message.guild.id))
             guild_key = int(message.guild.id)
             channels = await self.ai_settings.list_channels(guild_key)
@@ -3221,6 +3224,17 @@ class GrokChat(commands.Cog):
             await self._admit_and_handle(message, reply_chain, guild_key, policy)
         except AIAdmissionDenied as error:
             await message.reply(admission_denial_message(error), mention_author=False)
+
+    async def _is_jailed(self, message: discord.Message) -> bool:
+        get_cog = getattr(self.bot, "get_cog", None)
+        moderation = get_cog("Moderation") if get_cog else None
+        if moderation is None:
+            return False
+        try:
+            return await moderation.is_serving(message.guild.id, message.author.id)
+        except Exception:
+            logger.exception("Không kiểm tra được án tù, vẫn cho chat như thường")
+            return False
 
     async def _admit_and_handle(
         self,

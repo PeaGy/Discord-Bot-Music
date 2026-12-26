@@ -275,5 +275,32 @@ class HomeChannelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("❌", loud[0])
 
 
+class JailedPeopleTests(unittest.IsolatedAsyncioTestCase):
+    async def mention(self, serving, mode="mention"):
+        chat = make_chat(mode=mode, channels=())
+        moderation = SimpleNamespace(is_serving=serving)
+        chat.bot.get_cog = lambda name: moderation if name == "Moderation" else None
+        chat._is_reply_to_bot = AsyncMock(return_value=False)
+        chat._admit_and_handle = AsyncMock()
+        message = make_message("Peto ơi thả tao ra", mentions=[PETO])
+        with patch.object(ai_chat.user_memory, "is_ai_blacklisted", AsyncMock(return_value=False)):
+            await chat.on_message(message)
+        return chat, message
+
+    async def test_inmate_gets_no_answer_at_all(self):
+        for mode in ("mention", "channels", "off"):
+            with self.subTest(mode=mode):
+                chat, message = await self.mention(AsyncMock(return_value=True), mode)
+                chat._admit_and_handle.assert_not_awaited()
+                message.reply.assert_not_awaited()
+
+    async def test_free_people_and_database_errors_still_get_answers(self):
+        chat, _ = await self.mention(AsyncMock(return_value=False))
+        chat._admit_and_handle.assert_awaited_once()
+        with self.assertLogs("features.ai_chat", "ERROR"):
+            chat, _ = await self.mention(AsyncMock(side_effect=OSError("db")))
+        chat._admit_and_handle.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()

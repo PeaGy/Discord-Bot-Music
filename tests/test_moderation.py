@@ -128,7 +128,8 @@ def make_guild():
     guild.get_channel = lambda cid: next((c for c in guild.channels if c.id == cid), None)
     me = make_member(guild, BOT, position=50, bot=True)
     me.guild_permissions = discord.Permissions(
-        manage_roles=True, manage_channels=True, moderate_members=True, move_members=True
+        manage_roles=True, manage_channels=True, moderate_members=True, move_members=True,
+        use_application_commands=True,
     )
     guild.me = me
 
@@ -471,6 +472,32 @@ class BuildJailTests(ModerationCase):
         self.assertEqual((again.locked, again.failed), (4, []))
         self.guild.create_role.assert_awaited_once()
         self.guild.create_text_channel.assert_awaited_once()
+
+    async def test_visitors_can_look_but_not_talk(self):
+        everyone, warden = self.guild.default_role, Role(903, 4)
+        self.guild.roles[903] = warden
+        await self.build()
+        visitors = self.jail.overwrites_for(everyone)
+        self.assertIs(visitors.send_messages, False)
+        self.assertIsNone(visitors.view_channel)
+        self.assertIs(self.jail.overwrites_for(self.role).send_messages, True)
+        self.assertIs(self.jail.overwrites_for(self.role).use_application_commands, False)
+
+        # Nhà tù xây từ bản cũ: bấm lại là được sửa, và role mod mới chọn cũng chat được.
+        del self.jail.overwrites[everyone]
+        self.jail.overwrites[self.role] = discord.PermissionOverwrite(
+            view_channel=True, send_messages=True, read_message_history=True
+        )
+        await self.store.set_mod_roles(GUILD, [903, 904])
+        await self.cog.build_jail(self.guild, OWNER)
+        self.assertIs(self.jail.overwrites_for(everyone).send_messages, False)
+        self.assertIs(self.jail.overwrites_for(warden).send_messages, True)
+        self.assertIs(self.jail.overwrites_for(self.role).use_application_commands, False)
+
+        # Admin tự mở chat thì tôn trọng.
+        self.jail.overwrites[everyone] = discord.PermissionOverwrite(send_messages=True)
+        await self.cog.build_jail(self.guild, OWNER)
+        self.assertIs(self.jail.overwrites_for(everyone).send_messages, True)
 
     async def test_new_channel_is_hidden_from_inmates(self):
         await self.build()

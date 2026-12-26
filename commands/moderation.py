@@ -68,6 +68,19 @@ def can_see(channel, member: discord.Member, jail_role: discord.Role) -> bool:
     return visible if personal is None else personal
 
 
+def visitor_overwrite(guild: discord.Guild) -> discord.PermissionOverwrite:
+    """Người ngoài vào thăm: xem được, không chat được."""
+    own = guild.me.guild_permissions
+    names = (
+        "send_messages", "send_messages_in_threads",
+        "create_public_threads", "create_private_threads",
+    )
+    # Discord từ chối cả lệnh nếu Peto chặn một quyền mà chính nó không có.
+    return discord.PermissionOverwrite(
+        **{name: False for name in names if name == "send_messages" or getattr(own, name)}
+    )
+
+
 def missing_permissions(guild: discord.Guild) -> list[str]:
     permissions = guild.me.guild_permissions
     labels = {
@@ -137,6 +150,9 @@ class Moderation(commands.Cog):
     @staticmethod
     def _serving(inmate: Inmate | None) -> bool:
         return inmate is not None and inmate.release_at > time.time()
+
+    async def is_serving(self, guild_id: int, user_id: int) -> bool:
+        return self._serving(await self.store.inmate(guild_id, user_id))
 
     async def _read_sentence(self, interaction: discord.Interaction, text: str | None) -> int | None:
         seconds = rules.parse_duration(text) if text else rules.DEFAULT_SENTENCE_SECONDS
@@ -504,10 +520,14 @@ class Moderation(commands.Cog):
             inside = discord.PermissionOverwrite(
                 view_channel=True, send_messages=True, read_message_history=True
             )
+            if guild.me.guild_permissions.use_application_commands:
+                # Tù nhân gõ lệnh được thì nhà tù thành chỗ spam bot.
+                inside.update(use_application_commands=False)
             if channel is None:
                 channel = await guild.create_text_channel(
                     JAIL_CHANNEL_NAME,
                     overwrites={
+                        guild.default_role: visitor_overwrite(guild),
                         role: inside,
                         guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True),
                     },
@@ -515,8 +535,30 @@ class Moderation(commands.Cog):
                     reason="Xây nhà tù",
                 )
                 await self.store.set_jail_channel(guild.id, channel.id, user_id)
-            elif channel.overwrites_for(role).view_channel is not True:
+            elif (
+                (current := channel.overwrites_for(role)).view_channel is not True
+                or current.use_application_commands is not inside.use_application_commands
+            ):
                 await channel.set_permissions(role, overwrite=inside, reason="Sửa nhà tù")
+            # Chỉ đặt khi chưa ai đặt, để admin tự mở chat thì bấm lại cũng không bị ghi đè.
+            visitors = channel.overwrites_for(guild.default_role)
+            if visitors.send_messages is None:
+                visitors.update(**dict(
+                    (name, value) for name, value in visitor_overwrite(guild) if value is not None
+                ))
+                await channel.set_permissions(
+                    guild.default_role, overwrite=visitors, reason="Nhà tù: người ngoài chỉ xem"
+                )
+            for role_id in settings.mod_role_ids:
+                warden = guild.get_role(role_id)
+                if warden is None:
+                    continue
+                overwrite = channel.overwrites_for(warden)
+                if overwrite.send_messages is None:
+                    overwrite.update(send_messages=True)
+                    await channel.set_permissions(
+                        warden, overwrite=overwrite, reason="Nhà tù: mod được chat"
+                    )
 
             result = JailBuild(role, channel)
             # Danh mục trước: kênh đang đồng bộ sẽ đi theo, đỡ phải gọi thêm.
