@@ -287,9 +287,9 @@ class AIResponseModeSelect(discord.ui.Select):
                 default=policy.response_mode == "mention",
             ),
             discord.SelectOption(
-                label="Chat AI tự nhiên trong kênh đã chọn",
+                label="Kênh riêng cho Peto (chat không cần tag)",
                 value="channels",
-                description="Không cần mention trong danh sách kênh AI.",
+                description="Peto chat tự do trong kênh đã chọn; kênh khác vẫn tag như thường.",
                 default=policy.response_mode == "channels",
             ),
             discord.SelectOption(
@@ -314,7 +314,11 @@ class AIChannelSelect(discord.ui.ChannelSelect):
     def __init__(self, panel: "AISettingsView"):
         self.panel = panel
         super().__init__(
-            placeholder="Chọn tối đa 10 kênh được dùng AI",
+            placeholder=(
+                "Chọn kênh riêng cho Peto"
+                if panel.policy.response_mode == "channels"
+                else "Chỉ cho dùng AI trong các kênh này (tối đa 10)"
+            ),
             channel_types=[discord.ChannelType.text, discord.ChannelType.news],
             min_values=1,
             max_values=10,
@@ -469,14 +473,18 @@ class AISettingsView(discord.ui.View):
         chat_ai_on = self.policy.response_mode != "off"
         mode_labels = {
             "mention": "🟢 Đang bật — chỉ mention/reply",
-            "channels": "🟢 Đang bật — chat tự nhiên trong kênh đã chọn",
+            "channels": "🟢 Đang bật — có kênh riêng, kênh khác thì tag/reply",
             "off": "🔴 Đang tắt",
         }
-        channel_text = (
-            ", ".join(f"<#{channel_id}>" for channel_id in sorted(self.channels))
-            if self.channels
-            else "Mọi kênh khi mention/reply; chat tự nhiên chưa có kênh"
-        )
+        channel_list = ", ".join(f"<#{channel_id}>" for channel_id in sorted(self.channels))
+        if self.policy.response_mode == "channels":
+            channel_label = "Kênh riêng của Peto"
+            channel_text = channel_list or "⚠️ Chưa chọn, hãy chọn kênh ở ô bên dưới"
+        else:
+            channel_label = "Kênh AI"
+            channel_text = (
+                f"Chỉ trong {channel_list}, kênh khác bị chặn" if channel_list else "Mọi kênh"
+            )
         role_text = (
             ", ".join(f"<@&{role_id}>" for role_id in sorted(self.roles))
             if self.roles
@@ -496,7 +504,7 @@ class AISettingsView(discord.ui.View):
             title="🤖 Cấu hình Chat AI của Peto",
             description=(
                 f"**Chat AI:** {mode_labels[self.policy.response_mode]}\n"
-                f"**Kênh AI:** {channel_text}\n"
+                f"**{channel_label}:** {channel_text}\n"
                 f"**Role cho {AI_ROLE_LABELS[self.role_capability]}:** {role_text}\n\n"
                 f"**Đang bật:** {', '.join(enabled) or 'Không có'}\n"
                 f"**Đang tắt:** {', '.join(disabled) or 'Không có'}\n\n"
@@ -531,9 +539,12 @@ class AISettingsView(discord.ui.View):
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
         del button
-        await self.store.update(
-            self.guild_id, interaction.user.id, response_mode="mention"
-        )
+        # Đang bật sẵn thì giữ nguyên, kẻo kênh riêng thành danh sách giới hạn.
+        current = await self.store.ensure(self.guild_id)
+        if current.response_mode == "off":
+            await self.store.update(
+                self.guild_id, interaction.user.id, response_mode="mention"
+            )
         await self.replace(interaction)
 
     @discord.ui.button(
@@ -556,7 +567,7 @@ class AISettingsView(discord.ui.View):
         del button
         await interaction.response.send_modal(AILimitsModal(self, self.policy))
 
-    @discord.ui.button(label="Bỏ giới hạn kênh", emoji="🧹", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="Bỏ chọn kênh", emoji="🧹", style=discord.ButtonStyle.secondary, row=4)
     async def clear_channels(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         del button
         await self.store.set_channels(self.guild_id, [])
@@ -1188,7 +1199,7 @@ class Settings(commands.Cog):
         if policy.response_mode == "off":
             return "🔴 Đang tắt", False
         if policy.response_mode == "channels":
-            return "🟢 Đang bật — chat tự nhiên trong kênh đã chọn", True
+            return "🟢 Đang bật — có kênh riêng, kênh khác thì tag/reply", True
         return "🟢 Đang bật — chỉ mention/reply", True
 
     async def describe_media_status(self, guild_id: int) -> str:

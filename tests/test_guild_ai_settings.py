@@ -108,6 +108,23 @@ class GuildAISettingsStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Đang tắt", embed.description or "")
         self.assertLessEqual(len(embed.description or ""), 4096)
 
+    async def test_home_channel_panel_explains_itself_and_enable_keeps_it(self):
+        await self.store.init()
+        await self.store.update(1, 2, response_mode="channels")
+        cog = MagicMock(ai_store=self.store)
+        for channels, expected in (({55}, "<#55>"), (set(), "Chưa chọn")):
+            view = AISettingsView(
+                cog, guild_id=1, user_id=2, role_capability="chat",
+                policy=await self.store.get(1), channels=channels, roles=set(),
+            )
+            text = (await view.build_embed()).description
+            self.assertIn("Kênh riêng của Peto", text)
+            self.assertIn(expected, text)
+            self.assertNotIn("bị chặn", text)
+        view.replace = AsyncMock()
+        await view.enable_chat_ai.callback(MagicMock(user=MagicMock(id=2)))
+        self.assertEqual((await self.store.get(1)).response_mode, "channels")
+
 
 class AskPetoContextMenuTests(unittest.IsolatedAsyncioTestCase):
     async def test_ask_peto_denies_when_chat_ai_off_before_modal(self):

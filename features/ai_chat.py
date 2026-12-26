@@ -3,6 +3,7 @@ import io
 import re
 import json
 import base64
+import contextlib
 import logging
 import asyncio
 import datetime
@@ -383,6 +384,28 @@ Muốn thả GIF thì viết một mình ký hiệu [gif:tên] ở cuối tin; D
 - Không thả khi trả lời kiến thức, code, nhạc, hay khi người ta đang buồn nặng.
 - Không tự viết link GIF, không nhắc tới ký hiệu này với ai.
 """.strip()
+
+# Kênh riêng của Peto (/settings ai): đọc cả kênh, đáp không cần tag.
+HOME_QUIET_SECONDS = 2.0  # chờ người ta gõ hết ý rồi mới đáp
+HOME_MAX_WAIT_SECONDS = 8.0
+HOME_MAX_COOLDOWN_WAIT = 15.0
+HOME_CONTEXT_MESSAGES = 15
+HOME_CHANNEL_PROMPT = """
+## Kênh riêng của Peto
+Đây là kênh của bạn, bạn đang ngồi chat chung với cả nhóm chứ không phải trả lời từng
+người hỏi. Đọc các tin gần đây bên dưới để biết ai đang nói gì với ai, rồi nói tiếp mạch
+đó như một người trong nhóm. Tin đang tới lượt bạn cũng nằm trong đoạn đó. Chỉ viết lời
+của bạn, không ghi tên hay user_id ở đầu câu. Không nhắc lại điều bạn vừa nói.
+""".strip()
+HOME_SILENCE_PROMPT = """
+Lần này không ai gọi tên bạn, nên bạn tự quyết có lên tiếng không:
+- Chỉ có một người đang nhắn, hoặc họ hỏi trống, khoe ảnh, than thở, rủ rê, nói tiếp với
+  bạn: đáp bình thường.
+- Họ đang nói với một người khác (gọi tên, tag, reply người đó), hai người đang nói chuyện
+  riêng, chuyện đã khép lại bằng "ok", "ừ", hoặc đó là lệnh cho bot khác: viết đúng
+  [im lặng] và không gì khác. Có ý thật vui hay biết đúng câu trả lời thì vẫn được chen vào.
+""".strip()
+_HOME_SILENCE_RE = re.compile(r"\[\s*im lặng\s*\]", re.IGNORECASE)
 
 # Chỉ ghép khi kênh Discord đã bật giới hạn độ tuổi (xem _mature_allowed).
 MATURE_TONE_PROMPT = """
@@ -869,6 +892,9 @@ class GrokChat(commands.Cog):
         self._video_semaphore = asyncio.Semaphore(2)
         self.ai_settings = GuildAISettingsStore()
         self.ai_admission = AIAdmissionController()
+        # Kênh riêng: tin đang chờ và tác vụ đang đọc của từng kênh.
+        self._home_pending: dict[int, list[tuple[discord.Message, bool]]] = {}
+        self._home_workers: dict[int, asyncio.Task] = {}
 
     @staticmethod
     def _is_explicit_memory_request(user_text: str) -> bool:
@@ -1422,7 +1448,9 @@ class GrokChat(commands.Cog):
             for subject in ("tin nhắn", "kênh", "đoạn chat", "cuộc trò chuyện", "nãy giờ")
         )
 
-    async def _collect_channel_context(self, message: discord.Message) -> str:
+    async def _collect_channel_context(
+        self, message: discord.Message, *, home: bool = False
+    ) -> str:
         if message.guild is None or not hasattr(message.channel, "history"):
             return ""
         permissions = message.channel.permissions_for(message.author)
@@ -1431,8 +1459,9 @@ class GrokChat(commands.Cog):
         messages = []
         try:
             async for item in message.channel.history(
-                limit=MAX_CHANNEL_CONTEXT_MESSAGES,
-                before=message,
+                limit=HOME_CONTEXT_MESSAGES if home else MAX_CHANNEL_CONTEXT_MESSAGES,
+                # Kênh riêng lấy cả tin tới sau, vì Peto đáp theo mạch của cả nhóm.
+                before=None if home else message,
                 oldest_first=False,
             ):
                 if item.author.bot and item.author.id != self.bot.user.id:
@@ -2854,6 +2883,8 @@ class GrokChat(commands.Cog):
             )
 
     async def cog_unload(self):
+        for worker in list(self._home_workers.values()):
+            worker.cancel()
         await self.client.close()
 
     async def answer_context_message(
@@ -2876,7 +2907,9 @@ class GrokChat(commands.Cog):
                     "Quản trị viên bật lại bằng `/settings ai`."
                 )
             channels = await self.ai_settings.list_channels(guild_key)
-            if not self._channel_is_allowed(interaction.channel, channels):
+            if policy.response_mode != "channels" and not self._channel_is_allowed(
+                interaction.channel, channels
+            ):
                 return "❌ Kênh này không nằm trong danh sách kênh AI của server."
             chat_roles = await self.ai_settings.list_roles(guild_key, "chat")
             if not self._member_has_any_role(
@@ -3134,11 +3167,14 @@ class GrokChat(commands.Cog):
         if is_private_chat:
             policy = GuildAIPolicy(guild_id=0)
             guild_key = -int(message.author.id)
+            in_home_channel = False
         else:
             policy = await self.ai_settings.ensure(int(message.guild.id))
             guild_key = int(message.guild.id)
             channels = await self.ai_settings.list_channels(guild_key)
-            natural_trigger = (
+            # Chế độ "channels": kênh đã chọn là kênh riêng của Peto, kênh khác vẫn
+            # tag như thường. Chế độ "mention": danh sách kênh là giới hạn.
+            in_home_channel = (
                 policy.response_mode == "channels"
                 and bool(channels)
                 and self._channel_is_allowed(message.channel, channels)
@@ -3147,14 +3183,16 @@ class GrokChat(commands.Cog):
                 if explicit_trigger:
                     await self._reply_ai_disabled(message, "Chat AI")
                 return
-            if not self._channel_is_allowed(message.channel, channels):
+            if policy.response_mode != "channels" and not self._channel_is_allowed(
+                message.channel, channels
+            ):
                 if explicit_trigger:
                     await message.reply(
                         "❌ Kênh này không nằm trong danh sách kênh AI của server.",
                         mention_author=False,
                     )
                 return
-            if not (explicit_trigger or natural_trigger):
+            if not (explicit_trigger or in_home_channel):
                 return
             chat_roles = await self.ai_settings.list_roles(guild_key, "chat")
             if not self._member_has_any_role(
@@ -3164,45 +3202,144 @@ class GrokChat(commands.Cog):
                     await self._reply_ai_disabled(message, "Chat AI")
                 return
 
-        if not explicit_trigger and is_private_chat:
-            return
         if await user_memory.is_ai_blacklisted(message.author.id):
-            return await message.reply(
-                user_memory.AI_BLACKLIST_DENIAL_MESSAGE,
-                mention_author=False,
-            )
+            if explicit_trigger:
+                await message.reply(
+                    user_memory.AI_BLACKLIST_DENIAL_MESSAGE,
+                    mention_author=False,
+                )
+            return
+
+        if in_home_channel:
+            if explicit_trigger or getattr(
+                message, "type", discord.MessageType.default
+            ) in (discord.MessageType.default, discord.MessageType.reply):
+                self._queue_home_message(message, explicit_trigger)
+            return
 
         try:
-            admission_text = message.content
-            for mention in message.mentions:
-                admission_text = admission_text.replace(f"<@{mention.id}>", "")
-                admission_text = admission_text.replace(f"<@!{mention.id}>", "")
-            help_request = is_peto_help_request(admission_text)
-            admission_images = [] if help_request else await self._iter_image_attachments(message, reply_chain)
-            admission_videos = [] if help_request else await self._iter_video_attachments(message, reply_chain)
-            admission_heavy = not help_request and bool(
-                self._user_wants_generate_image(admission_text)
-                or self._user_wants_edit_image(admission_text)
-                or (
-                    admission_videos
-                    and self._looks_like_video_request(
-                        admission_text,
-                        direct_video=any(
-                            self._is_video_attachment(item)
-                            for item in message.attachments
-                        ),
-                    )
-                )
-            )
-            async with self.ai_admission.admit(
-                guild_key,
-                int(message.author.id),
-                policy,
-                heavy=admission_heavy,
-            ):
-                await self._handle_ai_message(message, policy=policy, force=True)
+            await self._admit_and_handle(message, reply_chain, guild_key, policy)
         except AIAdmissionDenied as error:
             await message.reply(admission_denial_message(error), mention_author=False)
+
+    async def _admit_and_handle(
+        self,
+        message: discord.Message,
+        reply_chain: list[discord.Message],
+        guild_key: int,
+        policy: GuildAIPolicy,
+        *,
+        text: str | None = None,
+        home: bool = False,
+        must_reply: bool = True,
+    ) -> None:
+        admission_text = message.content if text is None else text
+        for mention in message.mentions:
+            admission_text = admission_text.replace(f"<@{mention.id}>", "")
+            admission_text = admission_text.replace(f"<@!{mention.id}>", "")
+        help_request = is_peto_help_request(admission_text)
+        admission_videos = [] if help_request else await self._iter_video_attachments(message, reply_chain)
+        admission_heavy = not help_request and bool(
+            self._user_wants_generate_image(admission_text)
+            or self._user_wants_edit_image(admission_text)
+            or (
+                admission_videos
+                and self._looks_like_video_request(
+                    admission_text,
+                    direct_video=must_reply and any(
+                        self._is_video_attachment(item)
+                        for item in message.attachments
+                    ),
+                )
+            )
+        )
+        async with self.ai_admission.admit(
+            guild_key,
+            int(message.author.id),
+            policy,
+            heavy=admission_heavy,
+        ):
+            options = {"text": text, "home": True, "must_reply": must_reply} if home else {}
+            await self._handle_ai_message(message, policy=policy, force=True, **options)
+
+    # ------------------------------------------
+    # Kênh riêng của Peto: mỗi kênh một tác vụ, gom tin rồi mới đáp
+    # ------------------------------------------
+    def _queue_home_message(self, message: discord.Message, explicit: bool) -> None:
+        channel_id = int(message.channel.id)
+        self._home_pending.setdefault(channel_id, []).append((message, explicit))
+        if channel_id not in self._home_workers:
+            self._home_workers[channel_id] = asyncio.create_task(
+                self._run_home_channel(channel_id)
+            )
+
+    async def _run_home_channel(self, channel_id: int) -> None:
+        pending = self._home_pending[channel_id]
+        try:
+            while pending:
+                waited = 0.0
+                while waited < HOME_MAX_WAIT_SECONDS:
+                    seen = len(pending)
+                    await asyncio.sleep(HOME_QUIET_SECONDS)
+                    waited += HOME_QUIET_SECONDS
+                    if len(pending) == seen:
+                        break
+                batch = pending[:]
+                pending.clear()
+                try:
+                    await self._answer_home_batch(batch)
+                except Exception:
+                    logger.exception("Lỗi khi chat trong kênh riêng channel=%s", channel_id)
+        finally:
+            self._home_pending.pop(channel_id, None)
+            self._home_workers.pop(channel_id, None)
+
+    def _home_text(self, message: discord.Message) -> str:
+        """Bỏ tag Peto nhưng giữ tên người khác, để biết câu này nói với ai."""
+        text = str(message.content or "")
+        for mention in message.mentions:
+            name = "" if mention.id == self.bot.user.id else f"@{mention.display_name}"
+            text = text.replace(f"<@{mention.id}>", name).replace(f"<@!{mention.id}>", name)
+        return text.strip()
+
+    async def _answer_home_batch(self, batch: list[tuple[discord.Message, bool]]) -> None:
+        """Ai gọi Peto thì được đáp riêng; không ai gọi thì Peto góp nhiều nhất một lượt."""
+        def images(message: discord.Message) -> list:
+            return [item for item in message.attachments if self._is_image_attachment(item)]
+
+        messages = [message for message, _ in batch]
+        called = {message.author.id: message for message, explicit in batch if explicit}
+        with_images = [message for message in messages if images(message)]
+        targets = list(called.values()) or [(with_images or messages)[-1]]
+        guild_key = int(messages[0].guild.id)
+        policy = await self.ai_settings.ensure(guild_key)
+        if policy.response_mode == "off":
+            return
+        for message in with_images:
+            if message not in targets:
+                self._remember_images(message, images(message))
+        for message in targets:
+            text = "\n".join(
+                part for item in messages if item.author.id == message.author.id
+                if (part := self._home_text(item))
+            )
+            reply_chain = await self._collect_reply_chain(message) if message.reference else []
+            must_reply = bool(called)
+            for attempt in range(3):
+                try:
+                    await self._admit_and_handle(
+                        message, reply_chain, guild_key, policy,
+                        text=text, home=True, must_reply=must_reply,
+                    )
+                    break
+                except AIAdmissionDenied as error:
+                    can_wait = error.reason in ("cooldown", "running")
+                    if can_wait and attempt < 2 and error.retry_after <= HOME_MAX_COOLDOWN_WAIT:
+                        await asyncio.sleep(max(1.0, error.retry_after))
+                        continue
+                    if must_reply or error.reason == "heavy_cooldown":
+                        await message.reply(admission_denial_message(error), mention_author=False)
+                    break
 
     async def _handle_ai_message(
         self,
@@ -3210,6 +3347,9 @@ class GrokChat(commands.Cog):
         *,
         policy: GuildAIPolicy,
         force: bool = False,
+        text: str | None = None,
+        home: bool = False,
+        must_reply: bool = True,
     ):
         # Bỏ qua tin nhắn của chính bot & của các bot khác -> tránh loop
         if message.author.bot:
@@ -3235,7 +3375,9 @@ class GrokChat(commands.Cog):
                 mention_author=False,
             )
 
-        clean_text = message.content
+        # Không ai gọi Peto: thiếu quyền hay lỗi thì im, đừng báo lỗi vào giữa cuộc chat.
+        uninvited = home and not must_reply
+        clean_text = message.content if text is None else text
         for mention in message.mentions:
             clean_text = clean_text.replace(f"<@{mention.id}>", "")
             clean_text = clean_text.replace(f"<@!{mention.id}>", "")
@@ -3254,6 +3396,8 @@ class GrokChat(commands.Cog):
         if has_image_input and not await self._has_ai_capability_access(
             message, policy, "image_read", role_capability="image"
         ):
+            if uninvited:
+                return
             return await self._reply_ai_disabled(message, "Đọc ảnh")
 
         wants_generated_image = self._user_wants_generate_image(clean_text) or (
@@ -3275,6 +3419,8 @@ class GrokChat(commands.Cog):
         if re.search(r"https?://\S+", clean_text) and not await self._has_ai_capability_access(
             message, policy, "web", role_capability="web"
         ):
+            if uninvited:
+                return
             return await self._reply_ai_disabled(message, "Web và đọc liên kết")
 
         # Thu thập ảnh/video trước để chọn default text khi user chỉ gửi media.
@@ -3284,7 +3430,7 @@ class GrokChat(commands.Cog):
             self._remember_images(message, candidate_images)
         video_context = ""
         video_attachments = await self._iter_video_attachments(message, reply_chain)
-        direct_video = any(
+        direct_video = not uninvited and any(
             self._is_video_attachment(att) for att in message.attachments
         )
         if video_attachments and self._looks_like_video_request(
@@ -3323,6 +3469,8 @@ class GrokChat(commands.Cog):
                 )
             elif image_parts:
                 clean_text = "coi nè"
+            elif uninvited:
+                return  # sticker, video hay tệp lẻ không kèm lời
             else:
                 clean_text = "Chào bạn!"
 
@@ -3332,8 +3480,8 @@ class GrokChat(commands.Cog):
         )
         wants_channel_context = self._wants_channel_context(clean_text)
         channel_context = (
-            await self._collect_channel_context(message)
-            if wants_channel_context
+            await self._collect_channel_context(message, home=home and not wants_channel_context)
+            if wants_channel_context or home
             else ""
         )
         if wants_channel_context and not channel_context:
@@ -3349,7 +3497,9 @@ class GrokChat(commands.Cog):
         if link_images:
             image_parts = [*image_parts, *link_images][:MAX_IMAGES_PER_MESSAGE]
 
-        async with message.channel.typing():
+        # Chưa chắc sẽ đáp thì không hiện "đang nhập" rồi lặng thinh.
+        show_typing = not uninvited or wants_generated_image
+        async with message.channel.typing() if show_typing else contextlib.nullcontext():
             if (
                 not (image_parts or link_context or video_context)
                 and (message.channel.id, message.author.id) in self._recent_images
@@ -3370,6 +3520,8 @@ class GrokChat(commands.Cog):
                 reply_chain=reply_chain,
                 policy=policy,
                 images_are_recent=images_are_recent,
+                home=home,
+                must_reply=must_reply,
             )
 
         if reply_text or reply_embed or reply_files:
@@ -3417,17 +3569,21 @@ class GrokChat(commands.Cog):
                     "suppress_embeds": not bool(group),
                     "allowed_mentions": discord.AllowedMentions.none(),
                 }
-                if index == 0:
+                # Trong kênh riêng chỉ cần reply khi đã có tin khác chen vào.
+                as_reply = index == 0 and not (
+                    home and getattr(message.channel, "last_message_id", None) == message.id
+                )
+                if as_reply:
                     send_kwargs["mention_author"] = False
                 if index == files_index and reply_files:
                     send_kwargs["files"] = list(reply_files)[:10]
                 if group:
                     send_kwargs["embeds"] = group
 
-                if index == 0:
+                if as_reply:
                     sent_message = await message.reply(**send_kwargs)
                 else:
-                    if len(bubbles) > 1:
+                    if len(bubbles) > 1 or not show_typing:
                         async with message.channel.typing():
                             await asyncio.sleep(BUBBLE_DELAY_SECONDS)
                     sent_message = await message.channel.send(**send_kwargs)
@@ -3500,6 +3656,8 @@ class GrokChat(commands.Cog):
         reply_chain: list[discord.Message] | None = None,
         policy: GuildAIPolicy | None = None,
         images_are_recent: bool = False,
+        home: bool = False,
+        must_reply: bool = True,
     ) -> tuple[
         str,
         discord.Embed | list[discord.Embed] | None,
@@ -3612,7 +3770,13 @@ class GrokChat(commands.Cog):
                 "hoặc ghi lại trí nhớ dài hạn của người dùng. Nếu họ yêu cầu ghi "
                 "nhớ/chốt, nói rõ rằng server hiện không cho phép lưu trí nhớ."
             )
-        if channel_context:
+        if home:
+            system_prompt += "\n\n" + HOME_CHANNEL_PROMPT
+            if not must_reply:
+                system_prompt += "\n" + HOME_SILENCE_PROMPT
+        if channel_context and home and not self._wants_channel_context(user_text):
+            system_prompt += "\n\n" + channel_context
+        elif channel_context:
             system_prompt += (
                 "\n\nNgười dùng đã yêu cầu tóm tắt/nghe lại kênh. Chỉ dùng phần "
                 "ngữ cảnh được cung cấp dưới đây; không suy đoán tin nhắn ở kênh khác. "
@@ -3758,6 +3922,10 @@ class GrokChat(commands.Cog):
             allow_image_tools=allow_image_tools,
             allowed_tool_names=allowed_tool_names,
         )
+        def failed(text: str) -> tuple[str, None, None]:
+            # Không ai gọi thì lỗi chỉ nằm trong log, không chen vào cuộc chat.
+            return ("" if home and not must_reply else text), None, None
+
         try:
             response = await self._create_response(
                 instructions=system_prompt + (PERSONALIZATION_RULES if personalization else ""),
@@ -3777,58 +3945,50 @@ class GrokChat(commands.Cog):
                 )
         except XaiOAuthError as e:
             logger.warning("OAuth chưa sẵn sàng: %s", e)
-            return (
+            return failed(
                 "❌ Peto chưa đăng nhập SuperGrok. "
-                "Chủ bot chạy `python -m xai_oauth login` giúp nha.",
-                None,
-                None,
+                "Chủ bot chạy `python -m xai_oauth login` giúp nha."
             )
         except RateLimitError:
             logger.exception("xAI rate limit")
-            return (
-                "❌ Grok đang bị giới hạn tốc độ / hết quota subscription, thử lại sau nhé.",
-                None,
-                None,
+            return failed(
+                "❌ Grok đang bị giới hạn tốc độ / hết quota subscription, thử lại sau nhé."
             )
         except AuthenticationError:
             logger.exception("xAI auth failed")
-            return (
+            return failed(
                 "❌ Token SuperGrok hết hạn hoặc bị thu hồi. "
-                "Chạy lại `python -m xai_oauth login` nha.",
-                None,
-                None,
+                "Chạy lại `python -m xai_oauth login` nha."
             )
         except asyncio.TimeoutError:
             logger.exception("xAI response timeout")
-            return (
+            return failed(
                 "❌ Grok đang phản hồi quá lâu nên Peto đã dừng request. "
-                "Cậu thử gửi lại giúp Peto nhé.",
-                None,
-                None,
+                "Cậu thử gửi lại giúp Peto nhé."
             )
         except APIStatusError as e:
             code = getattr(e, "status_code", None)
             logger.exception("Lỗi xAI API (status=%s)", code)
             if code == 403:
-                return (
+                return failed(
                     "❌ SuperGrok OAuth bị từ chối quyền (403). "
-                    "Kiểm tra gói SuperGrok hoặc thử XAI_API_KEY fallback.",
-                    None,
-                    None,
+                    "Kiểm tra gói SuperGrok hoặc thử XAI_API_KEY fallback."
                 )
             if code == 429:
-                return (
-                    "❌ Grok đang bị giới hạn tốc độ, thử lại sau nhé.",
-                    None,
-                    None,
+                return failed(
+                    "❌ Grok đang bị giới hạn tốc độ, thử lại sau nhé."
                 )
-            return "❌ Có lỗi khi kết nối tới Grok, thử lại sau nhé.", None, None
+            return failed("❌ Có lỗi khi kết nối tới Grok, thử lại sau nhé.")
         except APIError:
             logger.exception("Lỗi xAI API")
-            return "❌ Có lỗi khi kết nối tới Grok, thử lại sau nhé.", None, None
+            return failed("❌ Có lỗi khi kết nối tới Grok, thử lại sau nhé.")
         except Exception:
             logger.exception("Lỗi không xác định khi gọi Grok API")
-            return "❌ Có lỗi khi kết nối tới Grok, thử lại sau nhé.", None, None
+            return failed("❌ Có lỗi khi kết nối tới Grok, thử lại sau nhé.")
+
+        if home and not must_reply and _HOME_SILENCE_RE.search(self._response_text(response)):
+            logger.info("Peto im lặng trong kênh riêng channel=%s", channel_id)
+            return "", None, None
 
         # Chỉ lưu vào lịch sử SAU KHI gọi API thành công.
         # Không lưu base64 ảnh — chỉ ghi placeholder text cho ngữ cảnh sau.

@@ -211,6 +211,9 @@ test.
   and real server emotes. Keep `GIF_REACTIONS` suitable for every channel.
 - Each line of a casual reply is sent as its own message, up to four (`_as_chat_bubbles`); structured, long, or
   sourced answers and tool results stay in one. History stores the reply as one turn.
+- `response_mode="channels"` marks Peto's home channels: one worker per channel batches messages, answers
+  everyone who called it, and otherwise may reply `[im lặng]` (sent as nothing). Uninvited errors and
+  denials stay silent. Other channels still need a mention. In `mention` mode the same list is an allowlist.
 - Do not dump raw tool JSON or search payloads into chat. Grok should
   synthesize an answer and distinguish verified facts from uncertainty.
 - Owner-only blacklist and destructive memory commands must remain owner/admin
