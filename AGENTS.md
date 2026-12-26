@@ -7,7 +7,7 @@ agents; `README.md` remains the user-facing product documentation.
 
 Peto is a Vietnamese-first Discord bot built on `discord.py`. It combines
 music/voice playback, media downloads, Grok chat and memory, image tools,
-Limbus Company knowledge, game notifications, and community utilities.
+gift-code notifications, and community utilities.
 Preserve the existing conversational tone and Discord UX when making changes.
 User-facing copy should normally be natural Vietnamese.
 
@@ -37,7 +37,7 @@ Run focused tests while iterating, for example:
 
 ```bash
 python -m unittest tests.test_help tests.test_welcome
-python -m unittest tests.test_limbus_gacha tests.test_limbus_assets
+python -m unittest tests.test_guild_settings tests.test_settings_features_hub
 python -m unittest tests.test_ytdlp_support tests.test_long_audio_source
 ```
 
@@ -59,15 +59,7 @@ not part of the normal unit suite.
   PO-token provider, cookies, client selection, and transient retries.
 - `user_memory.py` / `bot_memory.db`: personal AI history and memory.
 - `study_mode.py`: study detection, formatting, and Discord study controls.
-- `features/limbus_wiki.py`: wiki sync, FTS index, official-news cache, and artwork
-  metadata.
-- `features/limbus_kit_view.py`: Limbus embed renderer/helper; it has a no-op
-  `setup()` because of the automatic extension loader.
-- `features/limbus_gacha.py`: shared `/gacha` command, Limbus Standard Extraction,
-  and Blue Archive delegation; `_blue_archive_gacha.py` owns SchaleDB and BA rendering.
-- `economy_store.py` / `peto_economy.db`: transactional Peto Points, Extraction
-  Points, per-guild collections, and weekly rankings.
-- `features/economy.py`: activity rewards, economy commands, and weekly posts.
+- `features/coupon_codes.py`: gift-code tracker, DM subscriptions, and BD2 auto-redeem.
 - `features/welcome.py` / `assets/welcome_teto.gif`: member welcome system.
 - `features/presence_tracker.py`: allowlist-only Discord presence snapshots in RAM.
 - `features/presence_gateway.py`: loopback aiohttp on `127.0.0.1:8767` serving
@@ -148,18 +140,21 @@ These files contain real user or operational state:
 
 - `bot_memory.db`: AI chat and personal memory;
 - `music_library.db`: favorites, playlists, listening history;
-- `limbus_knowledge.db`: wiki pages/FTS, official notices, artwork metadata;
-- `youtube_notifications.db`: Project Moon notification cursor;
-- `daily_reset_notifications.db`: schedules already sent and DM subscriptions;
 - `coupon_codes.db`: codes, voluntary UID/nickname profiles, redeem history;
 - `guild_settings.db`: per-guild public notification destinations and roles;
-- `peto_economy.db`: per-guild balances, earnings, gacha history, and collections;
 - `audio_cache/`: normalized audio files.
 
 Never delete or recreate them as a routine fix. Prefer additive migrations such as
 `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE` guarded by schema inspection. New
 code must degrade gracefully when a production database predates a new table. Use
 transactions, close connections, and preserve WAL compatibility.
+
+Limbus wiki, gacha, Peto Economy, Daily Reset, Project Moon YouTube, and the
+sticker/emoji tools were removed on purpose; do not reintroduce them without an
+explicit product decision. Their databases (`limbus_knowledge.db`,
+`peto_economy.db`, `daily_reset_notifications.db`, `youtube_notifications.db`) and
+the matching rows/columns in `guild_settings.db` are unused but may still exist in
+production. Leave them in place so the features can be restored.
 
 Memory semantics are intentional: durable personal memory follows Discord
 `user_id` across servers/DMs, while channel/reply context identifies who said what.
@@ -194,44 +189,21 @@ test.
   Ordinary requests to rewrite, translate, explain, or continue a conversation
   must not trigger image tools.
 - Keep adaptive reasoning routing: low for ordinary chat/roleplay/memory/music,
-  medium for Limbus/web/technical work, and high for Study Mode or genuinely
+  medium for web/technical work, and high for Study Mode or genuinely
   multi-step reasoning.
 - Preserve timeouts and bounded retries. A slow upstream request must not block
   unrelated users or wait indefinitely.
 - Study answers use Discord-readable Markdown. Discord does not render LaTeX, so
   convert formulas to readable Unicode/plain-text code blocks where appropriate.
-- Do not dump raw tool JSON, wiki rows, or search payloads into chat. Grok should
+- Do not dump raw tool JSON or search payloads into chat. Grok should
   synthesize an answer and distinguish verified facts from uncertainty.
 - Owner-only blacklist and destructive memory commands must remain owner/admin
   restricted at both the UI and handler levels.
 
-## Limbus and game systems
+## Game notifications
 
-- Limbus answers should prefer the synchronized wiki database, then official
-  Project Moon X/Steam sources for current announcements. Do not present search
-  snippets as confirmed game facts.
-- Keep Identity/E.G.O aliases normalized without replacing canonical titles.
-- Kit embeds, skill-only embeds, Coin/status emoji placement, rarity colors, and
-  Sin Affinity colors have dedicated regression tests. Update tests whenever their
-  render rules change.
-- Limbus gacha reads `Extraction/Extraction List` from `limbus_knowledge.db`.
-  Blue Archive gacha reads the current JP/Global/CN banner from SchaleDB and
-  returns the rendered result directly. Do not add a pre-result animation unless
-  the product decision changes again.
-- Gacha remains a free simulator when a guild has not enabled Peto Economy;
-  enabled guilds use atomic Peto Point charges and persistent collections scoped
-  by game. Never merge Limbus Extraction Points with Blue Archive Recruitment
-  Points, which are scoped by banner.
-- Exchange uses a separate wiki-backed catalog: non-Walpurgis 3-star Identities
-  and Extraction E.G.O from Standard, Seasonal, and Event releases are eligible.
-  Do not widen the Standard gacha pool when changing exchange eligibility.
-- Economy is disabled by default. Activity rewards must be cooldown/cap limited,
-  gacha/exchange mutations must remain atomic and idempotent, and disabling a
-  guild must never delete its balances or collection.
-- Gacha must work before `wiki_assets` exists by falling back to MediaWiki artwork
-  URLs. The tenth Standard Extraction pull guarantees 2-star or better.
-- Daily Reset, coupon, and Project Moon notifications must be idempotent across
-  restarts. Never ping roles in preview/warning messages unless explicitly designed.
+- Coupon notifications must be idempotent across restarts. Never ping roles in
+  preview/warning messages unless explicitly designed.
 
 ## Welcome system
 

@@ -42,18 +42,12 @@ _TOPICS = (
         "play music", "skip song", "nut loop", "lenh loop", "loop track", "loop queue",
         "che do lap", "lap bai", "lap hang doi")),
     _Topic("commands", ("playlist",), ("playlist", "danh sach phat")),
-    _Topic("games", ("gacha", "collection", "rank", "exchange identity", "exchange ego", "points"),
-           ("gacha", "quay nhan vat", "quay char", "bo suu tap", "doi nhan vat", "doi char", "extraction points", "recruitment points")),
-    _Topic("games", ("points", "collection", "rank"),
-           ("peto points", "points", "kiem diem", "xem diem", "diem peto", "bang xep hang", "diem hoat dong")),
     _Topic("games", ("coupon codes", "coupon subscribe", "coupon unsubscribe", "coupon subscriptions",
                       "coupon history", "coupon preferences", "coupon used"),
            ("coupon", "gift code", "auto redeem", "auto-redeem", "tu nhap code", "nhan code")),
-    _Topic("games", ("dailyreset next", "dailyreset subscribe", "dailyreset unsubscribe", "dailyreset subscriptions"),
-           ("daily reset", "dailyreset", "nhac reset", "thong bao reset")),
     _Topic("media", ("download",), ("tai nhac", "tai video", "tai media", "download", "tai mp3", "tai mp4", "tai anh tiktok")),
-    _Topic("art_ai", ("art", "wallpaper", "artecchi", "artnsfw", "artinfo", "saucy", "sticker", "emoji"),
-           ("sticker", "emoji", "danbooru", "fanart", "wallpaper", "nguon anh", "tim anh")),
+    _Topic("art_ai", ("art", "wallpaper", "artecchi", "artnsfw", "artinfo", "saucy"),
+           ("danbooru", "fanart", "wallpaper", "nguon anh", "tim anh")),
     _Topic("art_ai", ("personalization",),
            ("personalization", "ca nhan hoa", "tuy chinh cach tra loi", "custom instructions")),
     _Topic("art_ai", ("private", "andanh", "resetmemory"),
@@ -92,7 +86,7 @@ def is_peto_help_request(user_text: str) -> bool:
     if not how_to and _contains(text, ("giup toi", "giup minh", "giup tao", "giup to", "cho toi", "cho minh", "ho toi")):
         return False
     question = how_to or bool(re.search(
-        r"^(?:(?:peto|pearto|bot|ban|gacha)\s+)?co\b.+\b(?:khong|ko)\b", text
+        r"^(?:(?:peto|pearto|bot|ban)\s+)?co\b.+\b(?:khong|ko)\b", text
     ))
     bot_usage = bot_named and _contains(text, ("tinh nang", "cac lenh", "nhung lenh", "su dung", "hoat dong"))
     return bool((roots or known_topic or bot_usage) and question)
@@ -124,8 +118,7 @@ def _relevant_commands(tree, text: str) -> tuple[dict[str, object], list[_Topic]
     commands = _public_commands(tree)
     topics = _selected_topics(text)
     if not topics:
-        preferred = ("help", "play", "queue", "next", "gacha", "points", "collection", "rank", "download",
-                     "art", "sticker", "private", "andanh", "coupon codes", "dailyreset next")
+        preferred = ("help", "play", "queue", "next", "download", "art", "private", "andanh", "coupon codes")
         return {name: commands[name] for name in preferred if name in commands}, topics
     wanted = {name for topic in topics for name in topic.commands}
     selected = {name: command for name, command in commands.items()
@@ -187,12 +180,12 @@ def _documentation(topics: list[_Topic], commands: dict[str, object], text: str)
 
 _GROUNDING_RULES = """## Hướng dẫn sử dụng Peto — nguồn nội bộ công khai
 Đây là lượt hỏi cách dùng, CHỈ giải thích; không gọi công cụ, không phát/bỏ nhạc,
-không tạo/tìm/sửa ảnh, không tải file, không đổi điểm hay cài đặt. Không nói đã làm.
+không tạo/tìm/sửa ảnh, không tải file, không đổi cài đặt. Không nói đã làm.
 Giữ giọng Peto; trả lời ngắn, từng bước và ví dụ phù hợp câu hỏi bằng tiếng Việt.
 Chỉ dẫn lệnh có trong danh sách bên dưới. Tên/tham số đăng ký là nguồn đúng khi
 khác ví dụ /help; không bịa /skip hoặc /ai. Cú pháp tham số là tên:giá_trị.
 Đăng ký lệnh KHÔNG chứng minh người hỏi có quyền, lệnh đã sync thành công hoặc
-server đã bật tính năng. Không biết số dư, bật/tắt, kênh, giá/giới hạn hiện tại.
+server đã bật tính năng. Không biết trạng thái bật/tắt, kênh, giới hạn hiện tại.
 Các con số trong /help là mô tả chung, không phải cấu hình live của server này.
 Chưa có dữ kiện thì nói rõ, hướng dẫn người dùng kiểm tra thay vì đoán.
 Lệnh quản trị/chủ bot không thuộc tài liệu công khai được chọn ở bản này; không

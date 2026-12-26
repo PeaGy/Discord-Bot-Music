@@ -1,12 +1,11 @@
-"""Per-guild category feature toggles (art / media / games).
+"""Per-guild category feature toggles (art / media).
 
 Chat AI remains owned by ``guild_ai_settings.response_mode``. Music has no
 kill-switch. Missing rows use the category default so existing guilds keep
 current behavior until an admin opens the panel or a seed/join inserts a row.
 
 Media uses two rows so ``/download`` and social embeds can be toggled
-independently (both default ON for new guilds). Games is a single row covering
-``/gacha``, ``/exchange``, and ``/limbusasset``.
+independently (both default ON for new guilds).
 """
 
 from __future__ import annotations
@@ -25,17 +24,15 @@ load_dotenv()
 
 # Categories that may appear in guild_feature_toggles. Music is intentionally
 # absent.
-FEATURE_CATEGORIES = ("art", "media", "media_embeds", "games")
+FEATURE_CATEGORIES = ("art", "media", "media_embeds")
 CATEGORY_DEFAULTS: dict[str, bool] = {
     "art": True,  # Danbooru /art* — ON for new guilds; missing row = ON
     "media": True,  # /download — ON for new guilds; missing row = ON
     "media_embeds": True,  # Pixiv / FxTwitter / IG embeds — ON
-    "games": True,  # /gacha /exchange /limbusasset — ON for new guilds
 }
 ART_CATEGORY = "art"
 MEDIA_CATEGORY = "media"
 MEDIA_EMBEDS_CATEGORY = "media_embeds"
-GAMES_CATEGORY = "games"
 ART_DISABLED_MESSAGE = (
     "❌ Danbooru (`/art*`) đang tắt trên server này. "
     "Quản trị viên (Manage Server) bật lại bằng `/settings art`."
@@ -43,10 +40,6 @@ ART_DISABLED_MESSAGE = (
 MEDIA_DOWNLOAD_DISABLED_MESSAGE = (
     "❌ `/download` đang tắt trên server này. "
     "Quản trị viên (Manage Server) bật lại bằng `/settings media`."
-)
-GAMES_DISABLED_MESSAGE = (
-    "❌ Nhóm Games (`/gacha`, `/exchange`, `/limbusasset`) đang tắt trên "
-    "server này. Quản trị viên (Manage Server) bật lại bằng `/settings games`."
 )
 
 
@@ -151,7 +144,7 @@ class GuildFeatureToggleStore:
         """Insert a category row only when missing; never rewrite existing rows.
 
         New invites and first-open panels use the category default (ON for
-        art/media/media_embeds/games). ``legacy=True`` marks already-known
+        art/media/media_embeds). ``legacy=True`` marks already-known
         guilds from that category's first rollout seed.
         """
         if category not in FEATURE_CATEGORIES:

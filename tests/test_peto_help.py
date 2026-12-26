@@ -41,10 +41,10 @@ class PetoHelpIntentTests(unittest.TestCase):
     def test_vietnamese_unaccented_and_english_how_to(self):
         examples = (
             "Peto ơi, làm sao mở nhạc?", "cach su dung /play", "Lệnh nào dùng để tạo playlist?",
-            "Peto có những tính năng gì?", "Cách dùng /coupon subscribe?", "Hướng dẫn kiếm Peto Points",
+            "Peto có những tính năng gì?", "Cách dùng /coupon subscribe?",
             "How do I create a playlist?", "How to play music?", "How can I play music with Peto?",
             "Peto có phát nhạc không?", "Peto có nút loop không?", "Cách chỉnh ảnh?", "Peto chỉ tôi cách xóa nền ảnh?",
-            "Bạn làm được gì?", "Cách xem points?",
+            "Bạn làm được gì?",
         )
         for text in examples:
             with self.subTest(text=text):
@@ -123,12 +123,6 @@ class PetoHelpContextTests(unittest.TestCase):
         context = peto_help.build_peto_help_context(make_tree(), "Cách dùng Study Mode?")
         self.assertIn("giải bài này", context)
         self.assertIn("Gợi ý", context)
-
-    def test_points_guidance_includes_activity_requirements_without_admin_commands(self):
-        context = peto_help.build_peto_help_context(make_tree(), "Làm sao kiếm Peto Points?")
-        self.assertIn("Voice cần ít nhất 2 người", context)
-        self.assertIn("giới hạn ngày", context)
-        self.assertNotIn("/economy", context)
 
     def test_answer_cannot_invent_commands_or_private_group_siblings(self):
         tree = make_tree()

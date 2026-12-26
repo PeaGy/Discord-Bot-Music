@@ -1,6 +1,6 @@
 # 🎶Peto Bot
 
-Bot Discord đa chức năng viết bằng Python, kết hợp nghe nhạc, tải media, trợ lý AI, kiến thức Limbus Company và tìm ảnh Danbooru.
+Bot Discord đa chức năng viết bằng Python, kết hợp nghe nhạc, tải media, trợ lý AI, gift code game và tìm ảnh Danbooru.
 
 Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto to your server](https://discord.com/oauth2/authorize?scope=bot&client_id=1516709319108726944&permissions=92224)
 
@@ -30,30 +30,10 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 ### 🤖Trợ lý AI
 
 - Server mới mời Peto mặc định **tắt Chat AI**; quản trị viên bật bằng `/settings ai`. Server đã có bot giữ nguyên cấu hình cũ. Lệnh Danbooru `/art*` dùng công tắc riêng `/settings art`.
-- `/settings features` — bảng tổng quan (Manage Server) xem trạng thái Chat AI / Media / Art / Games / Notifications / Economy và mở bảng chi tiết khi có. Nhạc không có công tắc tắt.
+- `/settings features` — bảng tổng quan (Manage Server) xem trạng thái Chat AI / Media / Art / Notifications và mở bảng chi tiết. Nhạc không có công tắc tắt.
 - Khi Chat AI đang bật: nhắc `@Peto`, reply tin của bot hoặc dùng `/private` để trò chuyện, hỏi đáp và nhờ hướng dẫn cách dùng bot.
 - Hỗ trợ tìm thông tin trên web, đọc link, ảnh và video ngắn tối đa 2 phút; tạo/sửa ảnh khi được yêu cầu.
 - Study Mode hỗ trợ giải bài tập với các nút **Gợi ý**, **Chép đề**, **Xuất PNG**. Quản trị viên chọn kênh, role và khả năng AI bằng `/settings ai`.
-
-### 🎮Gacha Game
-
-- Tra cứu Limbus Company: Identity, E.G.O, kỹ năng, trạng thái, cốt truyện và gợi ý đội hình; có card minh họa bộ kỹ năng.
-- `/gacha` hỗ trợ **Limbus Company**, **Blue Archive**, **Fate/Grand Order** và **Brown Dust 2**. Mặc định là mô phỏng miễn phí khi server chưa bật Economy.
-- Quản trị viên bật/tắt nhóm Games (`/gacha`, `/exchange`, `/limbusasset`) bằng `/settings games` (mặc định bật trên server mới; Economy vẫn dùng `/economy`).
-- Theo dõi tin Limbus và thông báo video mới từ kênh YouTube chính thức của Project Moon.
-
-![Giao diện gacha](./assets/gacha.png)
-
-### 💰Peto Economy
-
-- Kiếm Peto Points qua chat/voice, dùng điểm quay gacha và lưu bộ sưu tập riêng cho từng game trong server.
-- Xem số dư, xếp hạng bộ sưu tập và tổng kết điểm tuần; đổi Extraction Points lấy Identity 3★ hoặc E.G.O Limbus đủ điều kiện.
-- Mặc định **tắt**; quản trị viên bật bằng `/economy enable`. Có giới hạn điểm ngày và sự kiện tăng điểm cuối tuần; tắt Economy vẫn giữ số dư và bộ sưu tập.
-
-### ⏰Daily Reset
-
-- Nhắc reset và gửi checklist cho **NIKKE**, **Blue Archive**, **Trickcal: Chibi Go**, **Chaos Zero Nightmare**, **Limbus Company** và **Brown Dust 2**. Riêng Limbus nhắc Mirror Dungeon hằng tuần.
-- Thành viên đăng ký nhận DM; quản trị viên chọn game, kênh và role thông báo riêng cho server bằng `/settings notifications`.
 
 ### 🎟️Gift Code
 
@@ -238,15 +218,13 @@ Vào kênh voice trước khi phát nhạc; các thao tác quản lý hàng ch�
 | `/artinfo <id>` | Xem tác giả, nguồn và tag của bài Danbooru; nội dung NSFW cần kênh phù hợp. |
 | `/artecchi [tags]` | Tìm ảnh ecchi, chỉ trong kênh NSFW. |
 | `/artnsfw [tags]` | Tìm ảnh 18+, chỉ trong kênh NSFW. |
-| `/sticker <image>` | Tạo file PNG 320×320 để dùng làm sticker. |
-| `/emoji <image>` | Tạo file PNG 128×128 để dùng làm emoji. |
 | `/saucy <image>` | Mở các liên kết tìm nguồn từ ảnh đính kèm. |
 
-Bạn cũng có thể nhấp phải tin có ảnh → **Apps → Tạo sticker & emoji** hoặc **Tìm nguồn ảnh**.
+Bạn cũng có thể nhấp phải tin có ảnh → **Apps → Tìm nguồn ảnh**.
 
 ### AI và quyền riêng tư
 
-Server mới mời Peto mặc định tắt **Chat AI** (nhạc luôn sẵn sàng; `/art*` dùng `/settings art`). Quản trị viên bật Chat AI bằng `/settings ai`. Khi đã bật: nhắc `@Peto` hoặc reply bot để trò chuyện; nhấp phải tin nhắn → **Apps → Hỏi Peto** để nhờ giải thích, dịch hoặc tóm tắt. Ví dụ: `@Peto giải bài này`, `@Peto video này nói gì?`, `@Peto full kit của ...`.
+Server mới mời Peto mặc định tắt **Chat AI** (nhạc luôn sẵn sàng; `/art*` dùng `/settings art`). Quản trị viên bật Chat AI bằng `/settings ai`. Khi đã bật: nhắc `@Peto` hoặc reply bot để trò chuyện; nhấp phải tin nhắn → **Apps → Hỏi Peto** để nhờ giải thích, dịch hoặc tóm tắt. Ví dụ: `@Peto giải bài này`, `@Peto video này nói gì?`.
 
 | Lệnh | Chức năng |
 | --- | --- |
@@ -254,30 +232,6 @@ Server mới mời Peto mặc định tắt **Chat AI** (nhạc luôn sẵn sàn
 | `/personalization` | Mở ô nhập riêng để tùy chỉnh cách Peto xưng hô và trả lời. Sau khi lưu, dùng bảng riêng để chỉnh sửa, bật/tắt hoặc xóa. |
 | `/andanh` | Bật/tắt ẩn danh tại DM hoặc server hiện tại; không đọc/ghi trí nhớ dài hạn trong phạm vi đó. |
 | `/resetmemory` | Xóa trí nhớ AI và hướng dẫn cá nhân hóa của bạn trên mọi server và DM. |
-
-### Gacha, bộ sưu tập và Limbus
-
-| Lệnh | Chức năng |
-| --- | --- |
-| `/gacha [game] [pulls] [server] [target]` | Chọn game và quay ×1/×10; FGO dùng ×1/×11. `server` chọn khu vực BA/FGO, `target` chọn nhân vật pickup BA. Quản trị viên tắt/bật bằng `/settings games`. |
-| `/points [member]` | Xem số dư Peto Points, Extraction Points và điểm tuần của bạn hoặc thành viên khác. |
-| `/collection [member] [game] [rarity] [page]` | Xem bộ sưu tập theo game, lọc độ hiếm và chọn trang. |
-| `/rank [game]` | Xem top 5 thành viên theo số nhân vật/vật phẩm khác nhau đã sưu tập. |
-| `/exchange identity <identity>` | Dùng 200 Extraction Points đổi Identity Limbus 3★ chưa sở hữu, trừ Walpurgis. |
-| `/exchange ego <ego>` | Dùng 200 Extraction Points đổi E.G.O chưa sở hữu đủ điều kiện, trừ Walpurgis. |
-| `/limbusasset status` | Xem trạng thái kho artwork Limbus. |
-| `/limbusasset preview <name>` | Xem artwork của Identity hoặc E.G.O theo tên. |
-
-Economy chưa bật thì gacha là mô phỏng miễn phí. Khi bật, gacha dùng Peto Points và lưu bộ sưu tập; chỉ gacha Limbus sinh Extraction Points dùng ở quầy đổi.
-
-### Daily Reset
-
-| Lệnh | Chức năng |
-| --- | --- |
-| `/dailyreset next <game>` | Xem thời gian reset tiếp theo của game. |
-| `/dailyreset subscribe <game>` | Nhận cảnh báo và thông báo reset qua DM. |
-| `/dailyreset unsubscribe <game>` | Tắt nhắc reset qua DM của game đó. |
-| `/dailyreset subscriptions` | Xem các game bạn đã đăng ký nhắc reset. |
 
 ### Gift Code
 
@@ -297,19 +251,11 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 
 | Lệnh | Chức năng |
 | --- | --- |
-| `/settings features` | Tổng quan trạng thái Chat AI, Media, Art, Games, Notifications và Economy; mở bảng chi tiết khi có. Manage Server; ephemeral. Không có công tắc tắt nhạc. |
-| `/settings notifications <feature> [target]` | Chọn kênh, role và bật/tắt thông báo reset, gift code hoặc Project Moon. |
+| `/settings features` | Tổng quan trạng thái Chat AI, Media, Art và Notifications; mở bảng chi tiết. Manage Server; ephemeral. Không có công tắc tắt nhạc. |
+| `/settings notifications <feature> <target>` | Chọn kênh, role và bật/tắt thông báo gift code theo game. |
 | `/settings ai [capability]` | Bật/tắt Chat AI, chọn kênh/role, chế độ trò chuyện, các khả năng và giới hạn chống spam. Server mới mời mặc định tắt Chat AI. |
 | `/settings art` | Bật/tắt lệnh Danbooru `/art*` trên server. Mặc định bật trên server mới; không phụ thuộc Chat AI. |
 | `/settings media` | Bật/tắt `/download` và social embed (Pixiv / X·Twitter / Instagram) trên server. Hai công tắc độc lập; mặc định bật trên server mới. |
-| `/settings games` | Bật/tắt `/gacha`, `/exchange` và `/limbusasset` trên server. Mặc định bật trên server mới; không tắt Economy / Daily Reset / Coupon. |
-| `/economy status` | Xem trạng thái và cấu hình Economy của server. |
-| `/economy enable` | Bật kiếm Peto Points và gacha có lưu bộ sưu tập. |
-| `/economy disable` | Tắt Economy; số dư và bộ sưu tập đã có vẫn được giữ. |
-| `/economy channel [channel]` | Chọn kênh đăng bảng điểm tuần/sự kiện; bỏ trống để tắt kênh nhận. |
-| `/economy earning <source> <enabled>` | Bật/tắt nguồn kiếm điểm từ chat hoặc voice. |
-| `/economy grant <member> <amount>` | Cộng hoặc trừ Peto Points thủ công cho thành viên. |
-| `/economy preview` | Xem trước bảng xếp hạng điểm tuần. |
 | `/resetmemoryall` | Xóa lịch sử AI trong server hiện tại; giữ trí nhớ cá nhân dùng chung và dữ liệu ở nơi khác. |
 
 ### Công cụ dành cho chủ bot
@@ -319,15 +265,6 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 | `/blacklist <user>` | Chặn một người sử dụng chat AI với Peto. |
 | `/unblacklist <user>` | Bỏ chặn quyền chat AI. |
 | `/resetmemoryglobal` | Xóa toàn bộ trí nhớ AI và hướng dẫn cá nhân hóa của mọi người trên mọi server và DM. |
-| `/limbusasset sync <name>` | Làm mới artwork của một Identity/E.G.O. |
-| `/projectmoon status` | Xem cấu hình và trạng thái thông báo YouTube Project Moon. |
-| `/projectmoon preview` | Xem trước card video mới nhất. |
-| `/projectmoon test` | Gửi thử card vào kênh đã cấu hình, không ping role. |
-| `/projectmoon check` | Kiểm tra và thông báo video mới ngay. |
-| `/dailyreset status` | Xem cấu hình hệ thống Daily Reset. |
-| `/dailyreset preview <game> <event>` | Xem trước card cảnh báo hoặc reset của game. |
-| `/dailyreset test <game> <event>` | Gửi thử card cảnh báo/reset vào kênh game. |
-| `/dailyreset check` | Kiểm tra và xử lý lịch reset đến hạn ngay. |
 | `/coupon add <game> <code> <rewards> [expiration] [source]` | Thêm gift code, phần thưởng, hạn dùng và nguồn; gửi thông báo code mới. |
 | `/coupon remove <game> <code>` | Ngừng hiển thị một gift code. |
 | `/coupon status` | Xem trạng thái hệ thống gift code. |
@@ -348,8 +285,8 @@ Các lệnh cấu hình cần quyền **Manage Server** hoặc chủ bot. Riêng
 - Câu “hãy nhớ…”, “ghi nhớ…” hoặc “chốt từ giờ…” ghim cả ngữ cảnh liên quan; các bản tóm tắt cũ cũng được giữ để tránh mất chi tiết khi đổi model.
 - Lịch sử gốc trong `bot_memory.db` không tự bị cắt; chat thường chỉ gửi một cửa sổ gần cho Grok để giữ tốc độ.
 - Khi hỏi “Bot còn nhớ…?”, bot mới tìm sâu trong kho của đúng người đó bằng SQLite cục bộ.
-- Prompt giữ nguyên tính cách/nhịp trò chuyện; hướng dẫn toán, ảnh và Limbus chỉ được ghép khi đúng ngữ cảnh. Console ghi token và thời gian của từng lượt xAI để theo dõi chi phí thực tế.
-- Grok 4.6 dùng reasoning thích ứng: `low` cho chat/roleplay/trí nhớ/nhạc/ảnh, `medium` cho Limbus/web/kỹ thuật và `high` cho Study Mode hoặc suy luận nhiều bước.
+- Prompt giữ nguyên tính cách/nhịp trò chuyện; hướng dẫn toán và ảnh chỉ được ghép khi đúng ngữ cảnh. Console ghi token và thời gian của từng lượt xAI để theo dõi chi phí thực tế.
+- Grok 4.6 dùng reasoning thích ứng: `low` cho chat/roleplay/trí nhớ/nhạc/ảnh, `medium` cho web/kỹ thuật và `high` cho Study Mode hoặc suy luận nhiều bước.
 - `/andanh` chỉ giữ ngữ cảnh tạm trong RAM và không đọc/ghi trí nhớ dài hạn.
 - `/resetmemory` xóa dữ liệu của người gọi; lệnh admin/chủ bot có phạm vi rộng hơn như tên lệnh mô tả.
 
@@ -377,9 +314,6 @@ Peto có thể mirror Discord presence của allowlist nhỏ (mặc định ch�
 | --- | --- |
 | `bot_memory.db` | Lịch sử và trí nhớ AI theo người dùng |
 | `music_library.db` | Favorites, playlist và lịch sử nghe |
-| `limbus_knowledge.db` | Wiki RAG và cache notice chính thức |
-| `youtube_notifications.db` | Video Project Moon đã thấy và trạng thái chống thông báo trùng |
-| `daily_reset_notifications.db` | Lịch đã gửi và đăng ký Daily Reset DM của thành viên |
 | `coupon_codes.db` | Gift code, hồ sơ nickname/UID, lịch sử redeem, đăng ký DM và trạng thái chống gửi trùng |
 | `guild_settings.db` | Notification và chính sách AI riêng theo `guild_id` |
 | `audio_cache/` | Cache âm thanh đã xử lý |
@@ -415,7 +349,7 @@ Các kiểm tra mạng thủ công nằm trong `scripts/manual/`; chúng không 
 
 - Không chia sẻ Discord token, API key, cookie, `.xai_tokens.json` hoặc database.
 - Nếu bí mật từng xuất hiện công khai, hãy rotate/reset ngay tại dịch vụ tương ứng.
-- Sao lưu `bot_memory.db`, `music_library.db`, `limbus_knowledge.db` và `coupon_codes.db` trước khi chuyển máy.
+- Sao lưu `bot_memory.db`, `music_library.db` và `coupon_codes.db` trước khi chuyển máy.
 
 ## 🤝Ghi nhận
 

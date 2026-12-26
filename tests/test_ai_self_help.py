@@ -90,7 +90,7 @@ class AISelfHelpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_help_cannot_execute_or_force_any_model_tool(self):
         chat = make_chat()
-        for name in ("play_music", "skip_music", "generate_image", "edit_image", "get_danbooru_image", "search_limbus_wiki"):
+        for name in ("play_music", "skip_music", "generate_image", "edit_image", "get_danbooru_image", "search_web"):
             with self.subTest(tool=name):
                 call = _ToolCall(name, {"query": "song"}, "1")
                 text, embed, files = await chat._handle_tool_call(
@@ -112,11 +112,10 @@ class AISelfHelpTests(unittest.IsolatedAsyncioTestCase):
                        "_collect_video_parts", "_collect_channel_context", "_collect_link_context",
                        "_get_edit_source_data_url", "_has_ai_capability_access"):
             setattr(chat, method, AsyncMock(side_effect=AssertionError(f"Must not call {method}")))
-        chat._looks_like_asset_request = MagicMock(side_effect=AssertionError("No asset route"))
-        policy = GuildAIPolicy(guild_id=1, limbus_enabled=False, image_generation_enabled=False,
+        policy = GuildAIPolicy(guild_id=1, image_generation_enabled=False,
                                image_read_enabled=False, music_enabled=False, web_enabled=False)
         with patch("features.ai_chat.user_memory.is_ai_blacklisted", AsyncMock(return_value=False)):
-            for text in ("Cách tạo sticker?", "Gacha Limbus dùng sao?", "Làm sao mở nhạc?",
+            for text in ("Cách dùng Study Mode?", "Gift code dùng sao?", "Làm sao mở nhạc?",
                          "Cách chỉnh ảnh này?", "Cách xóa nền ảnh?",
                          "Peto có lưu playlist không?", "Cách dùng /download https://example.org/test?"):
                 with self.subTest(text=text):

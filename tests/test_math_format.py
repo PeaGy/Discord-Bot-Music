@@ -128,25 +128,6 @@ class GrokChatIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(GrokChat._response_text(response), "Δl = 0,5 mm")
 
-    def test_last_message_text_is_sanitised(self):
-        response = SimpleNamespace(
-            output_text=None,
-            output=[
-                {
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": "Đang tìm..."}],
-                },
-                {
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": r"Vậy \(k = 12\)."}],
-                },
-            ],
-        )
-        self.assertEqual(
-            GrokChat._last_response_message_text(response),
-            "Vậy k = 12.",
-        )
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,25 +53,21 @@ class GuildSettingsStoreTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             {command.name for command in cog.settings.commands},
-            {"notifications", "ai", "art", "media", "games", "features"},
+            {"notifications", "ai", "art", "media", "features"},
         )
-        self.assertIn("limbus_company", TARGET_LABELS["daily_reset"])
+        self.assertEqual(set(TARGET_LABELS), {"coupon"})
         self.assertIn("brown_dust_2", TARGET_LABELS["coupon"])
-        self.assertEqual(
-            TARGET_LABELS["projectmoon"],
-            {"official_youtube": "ProjectMoon Official"},
-        )
 
     async def test_settings_panel_reflects_saved_channel_role_and_state(self):
         with TemporaryDirectory() as directory:
             cog = Settings(bot=object())
             cog.store = GuildSettingsStore(Path(directory) / "guild-settings.db")
             await cog.store.init()
-            await cog.store.set_channel(1, "daily_reset", "limbus_company", 10, 99)
-            await cog.store.set_role(1, "daily_reset", "limbus_company", 20, 99)
-            await cog.store.set_enabled(1, "daily_reset", "limbus_company", True, 99)
+            await cog.store.set_channel(1, "coupon", "brown_dust_2", 10, 99)
+            await cog.store.set_role(1, "coupon", "brown_dust_2", 20, 99)
+            await cog.store.set_enabled(1, "coupon", "brown_dust_2", True, 99)
             view = NotificationSettingsView(
-                cog, 1, 99, "daily_reset", "limbus_company"
+                cog, 1, 99, "coupon", "brown_dust_2"
             )
             embed = await view.build_embed()
 
@@ -84,13 +80,13 @@ class GuildSettingsStoreTests(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             store = GuildSettingsStore(Path(directory) / "guild-settings.db")
             await store.init()
-            await store.set_channel(1, "daily_reset", "limbus_company", 10, 99)
-            await store.set_role(1, "daily_reset", "limbus_company", 20, 99)
-            await store.set_enabled(1, "daily_reset", "limbus_company", True, 99)
-            await store.set_channel(2, "daily_reset", "limbus_company", 30, 88)
+            await store.set_channel(1, "coupon", "brown_dust_2", 10, 99)
+            await store.set_role(1, "coupon", "brown_dust_2", 20, 99)
+            await store.set_enabled(1, "coupon", "brown_dust_2", True, 99)
+            await store.set_channel(2, "coupon", "brown_dust_2", 30, 88)
 
-            first = await store.get(1, "daily_reset", "limbus_company")
-            second = await store.get(2, "daily_reset", "limbus_company")
+            first = await store.get(1, "coupon", "brown_dust_2")
+            second = await store.get(2, "coupon", "brown_dust_2")
 
             self.assertTrue(first.enabled)
             self.assertEqual((first.channel_id, first.role_id), (10, 20))
@@ -110,17 +106,17 @@ class GuildSettingsStoreTests(unittest.IsolatedAsyncioTestCase):
             store = GuildSettingsStore(Path(directory) / "guild-settings.db")
             await store.init()
             migrated = await store.migrate_legacy(
-                _Bot(), "projectmoon", "official_youtube", 456, 789
+                _Bot(), "coupon", "nikke", 456, 789
             )
             self.assertTrue(migrated.enabled)
             self.assertEqual((migrated.channel_id, migrated.role_id), (456, 789))
-            await store.clear(123, "projectmoon", "official_youtube", 99)
+            await store.clear(123, "coupon", "nikke", 99)
 
             destinations = await notification_destinations(
                 _Bot(),
                 store,
-                "projectmoon",
-                "official_youtube",
+                "coupon",
+                "nikke",
                 legacy_channel_id=456,
                 legacy_role_id=789,
             )

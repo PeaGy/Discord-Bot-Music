@@ -155,7 +155,7 @@ class HelpDropdown(discord.ui.View):
             ),
             discord.SelectOption(
                 label="Game",
-                description="Limbus, Daily Reset và Gift Code",
+                description="Gift Code và cấu hình server",
                 emoji="🎮",
                 value="games",
             ),
@@ -198,7 +198,7 @@ class Help(commands.Cog):
                 "📢 **Giới thiệu** — Tổng quan tính năng và công nghệ\n"
                 "🎵 **Lệnh âm nhạc** — Phát nhạc, hàng đợi và voice\n"
                 "🎨 **Art & AI** — Danbooru, Peto và bộ nhớ hội thoại\n"
-                "🎮 **Game** — Limbus, Daily Reset và Gift Code\n"
+                "🎮 **Game** — Gift Code và cấu hình server\n"
                 "📥 **Tải media** — TikTok video/ảnh, YouTube MP3/MP4 và X video/ảnh/GIF\n\n"
                 "Chọn một danh mục trong menu bên dưới để xem chi tiết."
             ),
