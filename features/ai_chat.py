@@ -3324,7 +3324,8 @@ class GrokChat(commands.Cog):
                 embeds = [reply_embed]
 
             long_response_file = None
-            if reply_text and len(content_chunks) > MAX_INLINE_RESPONSE_MESSAGES:
+            # Loạt tin chat vốn ngắn; chỉ câu trả lời dài thật mới thành file.
+            if len(bubbles) == 1 and len(content_chunks) > MAX_INLINE_RESPONSE_MESSAGES:
                 # UTF-8 BOM giúp các trình đọc file đơn giản trên điện thoại và
                 # Windows nhận đúng tiếng Việt mà không cần chọn encoding.
                 long_response_file = discord.File(

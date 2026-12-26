@@ -154,11 +154,16 @@ class ExpressionTests(unittest.IsolatedAsyncioTestCase):
         return sent
 
     async def test_messages_are_sent_in_order_with_the_gif_last(self):
-        sent = await self.send((BUBBLE_BREAK.join(("aizen", "bình tĩnh", "doom lật bàn")), None, [GIF]))
+        sent = await self.send((BUBBLE_BREAK.join(("aizen", "bình tĩnh", "khoan", "doom lật bàn")), None, [GIF]))
         messages = [call.kwargs for call in (*sent.reply.await_args_list, *sent.channel.send.await_args_list)]
-        self.assertEqual([item["content"] for item in messages], ["aizen", "bình tĩnh", "doom lật bàn"])
-        self.assertEqual([item.get("files") for item in messages], [None, None, [GIF]])
+        self.assertEqual([item["content"] for item in messages], ["aizen", "bình tĩnh", "khoan", "doom lật bàn"])
+        self.assertEqual([item.get("files") for item in messages], [None, None, None, [GIF]])
         sent.reply.assert_awaited_once()
+
+    async def test_really_long_answer_still_becomes_a_text_file(self):
+        sent = await self.send(("dài lắm nha " * 1000, None, None))
+        self.assertEqual([item.filename for item in sent.reply.await_args.kwargs["files"]], ["peto-tra-loi.txt"])
+        sent.channel.send.assert_not_awaited()
 
     async def test_tool_result_with_two_lines_stays_one_message(self):
         sent = await self.send(("Đã thêm bài\nvào hàng chờ", None, None))
