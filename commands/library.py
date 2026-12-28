@@ -8,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import music_library
+from music.lofi import claim_voice, user_voice
 from music.resolver import resolve_song
 from music.player import play_next
 from music.state import active_track, get_guild_state
@@ -32,7 +33,7 @@ def format_duration(seconds) -> str:
 
 
 def current_track(interaction: discord.Interaction) -> dict | None:
-    vc = interaction.guild.voice_client
+    vc = user_voice(interaction.guild)
     state = get_guild_state(interaction.guild)
     return active_track(state, vc)
 
@@ -287,13 +288,14 @@ class MusicLibrary(commands.Cog):
             )
 
         voice_channel = interaction.user.voice.channel
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         if vc and vc.is_connected() and vc.channel != voice_channel:
             return await interaction.followup.send(
                 f"❌ Bot đang phát nhạc ở **{vc.channel.name}**.",
                 ephemeral=True,
             )
 
+        vc = await claim_voice(interaction.guild)
         if not vc or not vc.is_connected():
             try:
                 vc = await voice_channel.connect(self_deaf=True)

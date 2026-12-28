@@ -12,6 +12,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 - Phát nhạc bằng tên bài hoặc link YouTube, SoundCloud, Spotify track.
 - Điều khiển bằng nút bấm; hỗ trợ hàng chờ, lặp bài, tự phát bài liên quan, radio, lời bài hát và chế độ 24/7.
+- Kênh lofi 24/7 (tùy chọn, một server): Peto phát kho nhạc có sẵn, nhường chỗ khi có người gọi nhạc rồi tự quay lại.
 - Lưu bài yêu thích, playlist, lịch sử nghe và xem thống kê cá nhân/server.
 
 ### ⬇️Tải media
@@ -345,6 +346,7 @@ Peto có thể mirror Discord presence của allowlist nhỏ (mặc định ch�
 | `guild_settings.db` | Notification và chính sách AI riêng theo `guild_id` |
 | `moderation.db` | Cài đặt moderation, án tích và tù nhân đang ngồi tù theo server |
 | `audio_cache/` | Cache âm thanh đã xử lý |
+| `lofi_music/` | Kho nhạc của kênh lofi 24/7, tạo bằng `scripts/manual/build_lofi_library.py` |
 | `temp_downloads/` | File tải tạm thời |
 
 Khi tạo cache, Peto đo nhanh bằng `ebur128`. Bài có đủ khoảng dư ở đỉnh âm và dải âm lượng phù hợp được chỉnh bằng gain cố định trước khi mã hóa Opus 160 kbps. Với bài sát ngưỡng hoặc cần xử lý động, Peto đo lại bằng `loudnorm` để lấy đúng offset cho mục tiêu −16 LUFS.

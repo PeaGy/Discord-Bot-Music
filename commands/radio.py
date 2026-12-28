@@ -3,6 +3,8 @@ from discord import app_commands
 from discord.ext import commands
 import aiohttp
 
+from music.lofi import claim_voice, user_voice
+
 class RadioView(discord.ui.View):
     # Query parameters removed from __init__
     def __init__(self, interaction: discord.Interaction, is_change: bool = False):
@@ -126,7 +128,7 @@ class RadioView(discord.ui.View):
             return await interaction.response.send_message(embed=embed, ephemeral=True)
             
         user_channel = interaction.user.voice.channel
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
 
         if vc and vc.channel != user_channel:
             embed = discord.Embed(
@@ -152,6 +154,7 @@ class RadioView(discord.ui.View):
         url = station.get("url_resolved") or station.get("url")
         name = station.get("name", "Radio").strip()
         
+        vc = await claim_voice(interaction.guild)
         if not vc:
             try:
                 vc = await user_channel.connect(self_deaf=True)

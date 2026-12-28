@@ -9,6 +9,7 @@ import random
 import config
 
 from logging_setup import configure_logging
+from music.lofi import is_playing_lofi
 from music.state import get_guild_state, remove_guild_state
 
 
@@ -108,6 +109,9 @@ class MusicBot(commands.Bot):
 
     async def on_voice_state_update(self, member, before, after):
         if member != self.user:
+            return
+        # Lofi không dùng hàng đợi hay bảng nhạc, nên không có gì để dọn hoặc dời.
+        if is_playing_lofi(member.guild):
             return
 
         state = get_guild_state(member.guild)

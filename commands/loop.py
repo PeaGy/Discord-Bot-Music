@@ -1,5 +1,6 @@
 import discord
 
+from music.lofi import user_voice
 from music.state import get_guild_state
 
 
@@ -16,7 +17,7 @@ async def setup(bot):
         description="Chuyển chế độ lặp: tắt, lặp bài hoặc lặp hàng đợi",
     )
     async def loop(interaction: discord.Interaction):
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         if not vc or not (vc.is_playing() or vc.is_paused()):
             embed = discord.Embed(description="❌ Không có nhạc đang phát.")
             return await interaction.response.send_message(

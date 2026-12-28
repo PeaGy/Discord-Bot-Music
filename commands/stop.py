@@ -1,6 +1,7 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
+from music.lofi import release_voice, user_voice
 from music.state import get_guild_state
 
 class Stop(commands.Cog):
@@ -15,7 +16,7 @@ class Stop(commands.Cog):
         # 1. Giữ chỗ phản hồi ngay lập tức
         await interaction.response.defer()
         
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
 
         state = get_guild_state(interaction.guild)
         state.queue.clear()
@@ -28,6 +29,7 @@ class Stop(commands.Cog):
                 vc.stop_request = True
                 vc.stop()
             await vc.disconnect()
+            release_voice(interaction.guild)
 
             embed = discord.Embed(
                 description="⏹️ **Stopped Playing**"

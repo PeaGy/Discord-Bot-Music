@@ -16,6 +16,7 @@ from music.controls import (
     edit_panel_message,
     send_panel_message,
 )
+from music.lofi import claim_voice, home_channel, user_voice
 from music.resolver import resolve_song
 from music.state import active_track, get_guild_state
 from music.source_fallback import (
@@ -165,8 +166,10 @@ async def start_idle_timer(vc: discord.VoiceClient, channel: discord.TextChannel
                             break
 
                 if send_channel:
+                    lofi_channel = home_channel(guild)
                     embed = discord.Embed(
-                        description="""Không bài nào được phát trong 3 phút, sủi đây 👋\n\nbạn có thể để tôi ở lại lâu hơn với command 247!"""
+                        description=f"Hết nhạc rồi, quả lê về {lofi_channel.mention} nghe lofi đây 🍐"
+                        if lofi_channel else """Không bài nào được phát trong 3 phút, sủi đây 👋\n\nbạn có thể để tôi ở lại lâu hơn với command 247!"""
                     )
                     try:
                         await send_channel.send(embed=embed)
@@ -664,10 +667,11 @@ async def play_song_by_query(
     requester,
     query: str,
 ) -> dict:
-    vc = guild.voice_client
+    vc = user_voice(guild)
     if vc and vc.channel != voice_channel:
         return {"ok": False, "reason": f"Bot đang ở kênh voice khác: {vc.channel.name}"}
 
+    vc = await claim_voice(guild)
     if not vc:
         try:
             vc = await voice_channel.connect(self_deaf=True)
@@ -708,7 +712,7 @@ async def play_song_by_query(
 
 
 def skip_current(guild: discord.Guild) -> dict:
-    vc = guild.voice_client
+    vc = user_voice(guild)
     if not vc or not (vc.is_playing() or vc.is_paused()):
         return {"ok": False, "reason": "Không có nhạc nào đang phát"}
     vc.skip_request = True

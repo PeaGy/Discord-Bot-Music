@@ -5,6 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from music.lofi import user_voice
 from music.state import active_track, get_guild_state
 
 
@@ -17,7 +18,7 @@ def format_duration(seconds):
 
 
 def same_voice(interaction: discord.Interaction) -> bool:
-    vc = interaction.guild.voice_client if interaction.guild else None
+    vc = user_voice(interaction.guild) if interaction.guild else None
     return bool(vc and interaction.user.voice and interaction.user.voice.channel == vc.channel)
 
 
@@ -82,7 +83,7 @@ class QueueCommand(commands.Cog):
     @app_commands.command(name="queue", description="Hiển thị danh sách bài hát đang chờ")
     async def queue_cmd(self, interaction: discord.Interaction):
         state = get_guild_state(interaction.guild)
-        current = active_track(state, interaction.guild.voice_client)
+        current = active_track(state, user_voice(interaction.guild))
         if not state.queue and not current:
             return await interaction.response.send_message("❌ Hàng đợi hiện đang trống!", ephemeral=True)
         view = QueuePagination(interaction, state.queue, current)

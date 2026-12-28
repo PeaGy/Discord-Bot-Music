@@ -8,6 +8,7 @@ import time
 
 from cache_manager import AudioDownloadError, temporary_download_mp3
 import music_library
+from music.lofi import release_voice
 from music.state import get_guild_state
 
 
@@ -507,6 +508,7 @@ class MusicControl(discord.ui.LayoutView):
 
         if self.vc.is_connected():
             await self.vc.disconnect()
+        release_voice(interaction.guild)
 
         self.stop()
 

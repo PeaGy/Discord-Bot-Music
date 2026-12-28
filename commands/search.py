@@ -4,6 +4,7 @@ from discord.ext import commands
 import yt_dlp
 import asyncio
 import logging
+from music.lofi import claim_voice, user_voice
 from ytdlp_support import youtube_ydl_options
 
 
@@ -88,13 +89,14 @@ class SearchSelect(discord.ui.Select):
                 ephemeral=True,
             )
 
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         if vc and vc.channel != voice_state.channel:
             return await interaction.followup.send(
                 f"❌ Bot đang phát nhạc ở **{vc.channel.name}**.",
                 ephemeral=True,
             )
 
+        vc = await claim_voice(interaction.guild)
         if not vc or not vc.is_connected():
             try:
                 vc = await voice_state.channel.connect(self_deaf=True)
@@ -170,7 +172,7 @@ class Search(commands.Cog):
         if not interaction.user.voice or not interaction.user.voice.channel:
             return await interaction.response.send_message("❌ **Bạn phải vào kênh Voice trước mới dùng được lệnh này nhé!**", ephemeral=True)
 
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         if vc and vc.channel.id != interaction.user.voice.channel.id:
             return await interaction.response.send_message("❌ **Mình đang phát nhạc ở kênh Voice khác mất rồi!**", ephemeral=True)
 

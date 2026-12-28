@@ -1,4 +1,5 @@
 import discord
+from music.lofi import claim_voice, user_voice
 from music.player import start_idle_timer
 
 async def setup(bot):
@@ -14,7 +15,7 @@ async def setup(bot):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
         user_channel = interaction.user.voice.channel
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         if vc and vc.channel != user_channel:
             embed = discord.Embed(
                 title="**Quả lê đang ở kênh voice chat khác rùi cưng**",
@@ -29,6 +30,7 @@ async def setup(bot):
             await interaction.response.send_message(embed=embed)
             return
         await interaction.response.defer()
+        await claim_voice(interaction.guild)
         try:
             vc = await user_channel.connect()
         except TimeoutError:

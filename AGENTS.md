@@ -53,6 +53,8 @@ not part of the normal unit suite.
 - `features/`: event listeners, background jobs, AI, downloads, game systems, and
   rich Discord views.
 - `music/`: per-guild state, player pipeline, controls, and Spotify integration.
+- `music/lofi.py` / `features/lofi_radio.py`: optional 24/7 lofi channel for one server, playing local files
+  built by `scripts/manual/build_lofi_library.py`.
 - `cache_manager.py`: cached Opus and temporary MP3 downloads.
 - `music/long_audio.py`: temporary local playback for long YouTube tracks.
 - `ytdlp_support.py`: the single compatibility layer for yt-dlp proxy, JS runtime,
@@ -133,7 +135,7 @@ not transferred by `git pull`; production changes must be applied separately on
 the VPS.
 
 Important generated paths are also ignored: `*.db`, `*.db-wal`, `*.db-shm`,
-`audio_cache/`, `limbus_gacha_art_cache/`, and `temp_downloads/`. The legacy
+`audio_cache/`, `lofi_music/`, `limbus_gacha_art_cache/`, and `temp_downloads/`. The legacy
 workspace path `.cache` may be a file, so new features must not assume `.cache/`
 can always be created.
 
@@ -188,6 +190,9 @@ memory into another user's context.
   proxy port refused the connection: skip further proxy attempts and go to the audio fallback. Never send
   YouTube requests straight from the VPS instead unless `YTDLP_YOUTUBE_DIRECT_FALLBACK` allows it.
 - Use `MUSIC_AUDIO_FORMAT` for songs; plain `bestaudio/best` can select a 1080p video.
+- The lofi channel (`LOFI_VOICE_CHANNEL_ID`) shares the guild's single voice connection. Commands must read it
+  through `user_voice()` (None while only lofi plays) and call `claim_voice()` before connecting, never
+  `guild.voice_client` directly. Lofi never touches the queue, panels, history, stats, or YouTube.
 - Keep blocking yt-dlp extraction/download work off the event loop. Clean temporary
   files on success, failure, cancellation, and expired interactions.
 

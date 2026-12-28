@@ -5,6 +5,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from music.lofi import claim_voice, user_voice
 from music.player import duplicate_track_location, play_next, preload_track, start_idle_timer
 from music.resolver import resolve_song
 from music.state import get_guild_state
@@ -73,7 +74,7 @@ class Play(commands.Cog):
     async def _play(self, interaction, query, *, front):
         guild_id = getattr(interaction.guild, "id", None)
         user_channel = interaction.user.voice.channel if interaction.user.voice else None
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         # Tìm bài ngay, không đợi Discord nhận phản hồi (thường hơn nửa giây).
         metadata = None
         if user_channel and not (vc and vc.channel != user_channel):
@@ -90,6 +91,7 @@ class Play(commands.Cog):
             return await interaction.followup.send("❌ Bạn cần vào voice channel trước.", ephemeral=True)
         if metadata is None:
             return await interaction.followup.send(f"❌ Bot đang ở **{vc.channel.name}**.", ephemeral=True)
+        vc = await claim_voice(interaction.guild)
         if not vc:
             try:
                 with phase_timer(logger, "voice-connect", guild_id=guild_id):

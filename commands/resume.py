@@ -2,6 +2,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from music.lofi import user_voice
+
 class Resume(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -11,7 +13,7 @@ class Resume(commands.Cog):
         description="⏸️ Resume The Music"
     )
     async def resume(self, interaction: discord.Interaction):
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
 
         if vc and vc.is_paused():
             vc.resume()

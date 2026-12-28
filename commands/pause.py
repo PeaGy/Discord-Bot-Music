@@ -3,13 +3,15 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 
+from music.lofi import user_voice
+
 class Pause(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
     @app_commands.command(name="pause", description="Pause The Music")
     async def pause(self, interaction: discord.Interaction):
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
 
         if vc and vc.is_playing():
             vc.pause()

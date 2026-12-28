@@ -1,4 +1,5 @@
 import discord
+from music.lofi import release_voice, user_voice
 from music.state import get_guild_state
 
 async def setup(bot):
@@ -8,7 +9,7 @@ async def setup(bot):
         description="Nah quả lê sủi đây"
     )
     async def leave(interaction: discord.Interaction):
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
 
         if not vc:
             embed = discord.Embed(
@@ -27,6 +28,7 @@ async def setup(bot):
             vc.stop_request = True
             vc.stop()
         await vc.disconnect()
+        release_voice(interaction.guild)
 
         embed = discord.Embed(
             description="**Quả lê đã cút khỏi voice chat**"

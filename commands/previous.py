@@ -3,6 +3,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from music.player import play_next
+from music.lofi import user_voice
 from music.state import get_guild_state
 
 
@@ -16,7 +17,7 @@ class Previous(commands.Cog):
     )
     async def previous(self, interaction: discord.Interaction):
 
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         state = get_guild_state(interaction.guild)
         queue = state.queue
         history = state.history

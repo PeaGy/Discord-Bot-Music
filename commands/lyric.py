@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 
 from lyrics_service import fetch_lyrics, translate_lyrics
+from music.lofi import user_voice
 from music.state import get_guild_state
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ class Lyrics(commands.Cog):
     @discord.app_commands.command(name="lyric", description="Xem lời bài hát đang phát")
     async def lyric(self, interaction: discord.Interaction):
         state = get_guild_state(interaction.guild)
-        vc = interaction.guild.voice_client
+        vc = user_voice(interaction.guild)
         if not vc or not (vc.is_playing() or vc.is_paused()) or not state.history:
             return await interaction.response.send_message("❌ Không có nhạc đang phát.", ephemeral=True)
         song = state.history[-1]
