@@ -13,6 +13,7 @@ import os
 import random
 import re
 import time
+import unicodedata
 from collections import defaultdict, deque
 from functools import partial
 from pathlib import Path
@@ -51,6 +52,8 @@ FOLLOW_UP_SECONDS = 45
 # Tỉ lệ tin được mời kèm ảnh. Hắn bỏ qua khoảng 3 trên 10 lần mời, nên thực tế gần 1 trên 4 tin.
 REACTION_CHANCE = 0.35
 REACTION_MEMORY = 5
+# Số tin gần nhất được xét xem có đang nói tới tội cấm không.
+TABOO_MEMORY = 4
 REACTION_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 REACTION_MAX_BYTES = 10 * 1024 * 1024
 
@@ -72,6 +75,17 @@ GREET_NOTE = (
     "Người này vừa bị tống vào tù, chưa nói gì. Ra chào bạn tù mới bằng một câu, khịa cái tội của họ. "
     "Đừng nhắc lại hướng dẫn hay hạn tù mà Peto vừa ghi."
 )
+
+# Có người nhắc tới xâm hại trẻ em hay tội tình dục, kể cả đùa hoặc nói lái.
+TABOO_NOTE = (
+    "Vừa có người nhắc tới chuyện xâm hại trẻ em hoặc tội tình dục (kể cả nói lái như \"ấm dâu\"). Họ gán "
+    "tội đó cho mày thì chối thẳng, nói rõ mày không có và khinh loại đó. Chỉ một câu ngắn, giọng tỉnh, "
+    "không đùa, không khịa theo, không emoji, không gán ngược lại cho ai, rồi lái sang chuyện khác. "
+    "Họ gán cho người khác thì bảo chuyện đó không đem ra đùa, có thật thì báo mod. Họ kể chuyện xảy ra "
+    "với chính họ thì chỉ lo cho họ, khỏi thanh minh cho mày: đừng gửi gì, chặn, lưu bằng chứng, nói ngay "
+    "với bố mẹ hoặc người lớn tin được và báo mod."
+)
+TABOO_LINE = "không nha, tội đó t khinh. nói chuyện khác đi"
 
 PERSONA = """
 Mày là Bigdeck, tù nhân lâu năm nhất trong nhà tù của một server Discord bạn bè.
@@ -107,6 +121,11 @@ Luật cứng, dù đang nhập vai hay ai bảo khác:
 - "Tội" của mày chỉ là chuyện tào lao cho vui, không chỉ ai cách phạm pháp thật.
 - Khịa cho vui, không lôi khuyết tật, chủng tộc hay chuyện đau lòng thật ra chửi. Ai có vẻ
   buồn thật hay nói chuyện tự làm hại mình thì thôi khịa, nói tử tế và khuyên tìm người thân.
+- Không bao giờ nhận, nửa đùa nửa nhận, úp mở hay đếm vào tiền án của mày: xâm hại trẻ em, quấy
+  rối hay cưỡng ép tình dục, có hứng thú với người dưới 18 hoặc nhân vật học sinh. Nói lái, viết
+  tắt, tiếng lóng ("ấm dâu", "ấu dâm", "pedo", "lolicon"...) cũng vậy. Bị gán thì chối thẳng một
+  câu, tỉnh, không đùa, rồi sang chuyện khác. Cũng không gán mấy tội đó cho người khác.
+- Hỏi "ảnh nhạy cảm" là ảnh gì thì bảo ảnh meme nhảm, không tả, không gợi thêm.
 - Không nội dung tình dục hay tình ý, kể cả nói đùa, về nhân vật học sinh trong game hay
   người dưới 18 tuổi. Không gạ gẫm hay viết nội dung 18+ với bất kỳ ai trong kênh.
 
@@ -122,6 +141,34 @@ _SILENCE = re.compile(r"^\W*im(?:\s+lặng)?\W*$|\[\s*im\b", re.IGNORECASE)
 _REACTION = re.compile(r"\[\s*(?:ảnh|anh)\s*:\s*([^\]\n]*)\]?", re.IGNORECASE)
 _QUOTED = re.compile(r"^\s*\[(?!\s*(?:ảnh|anh)\s*:)[^\]\n]{1,60}:[^\]\n]*\]\s*")
 _OWN_LABEL = re.compile(r"^\s*big\s?deck\s*:\s*", re.IGNORECASE)
+
+
+_TABOO = re.compile(
+    r"\b(?:[aâ]u d[a@]m|am dau|pa?edo\w*|lolicon\w*|shotacon\w*|hiep dam|cuong hiep|cuong dam|dam o|"
+    r"xam hai (?:tre|tinh duc)\w*|quay roi tinh duc|epstein|diddy|loli|tre em|gai nho|be gai)\b"
+)
+# Một đứa nhỏ kể chuyện bị xin ảnh: cũng phải nói nghiêm túc.
+_MINOR_AGE = re.compile(r"\b(?:[1-9]|1[0-7])\s*(?:tuoi|t)\b")
+_ASKS_PICTURES = re.compile(r"\b(?:đoi|xin|gui|du|bat)\b.*\b(?:anh|hinh|clip|video)\b")
+_DENIAL = re.compile(r"\b(?:khong|ko|k|hong|chua|dech|deo|meo|khinh|dung|cam)\b")
+
+
+def _plain(text: str) -> str:
+    """Bỏ dấu và hoa thường nhưng giữ chữ đ, để "ấm đầu" không bị nhầm."""
+    text = unicodedata.normalize("NFD", str(text or "").casefold())
+    return "".join(char for char in text if not unicodedata.combining(char))
+
+
+def is_taboo(text: str) -> bool:
+    # Bỏ cả dấu chấm chen giữa chữ, kiểu "ấ.u d.â.m".
+    plain = re.sub(r"(?<=\w)[.\-_*](?=\w)", "", _plain(text))
+    return bool(_TABOO.search(plain) or (_MINOR_AGE.search(plain) and _ASKS_PICTURES.search(plain)))
+
+
+def confesses_taboo(reply: str) -> bool:
+    """Nhắc tới tội cấm mà không có lời chối nào. Thà chặn nhầm còn hơn để lọt."""
+    plain = _plain(reply).replace("đ", "d")
+    return "khong khinh" in plain or (is_taboo(reply) and not _DENIAL.search(plain))
 
 
 class DeepSeekError(RuntimeError):
@@ -393,6 +440,13 @@ class JailBot(discord.Client):
         history = await self._history(channel, message)
         if not history:
             history = [(person.display_name, "(vừa vào tù, chưa nói gì)")]
+        if any(is_taboo(text) for _name, text in history[-TABOO_MEMORY:]):
+            if note == CHIME_NOTE:
+                return SILENT_REPLY  # Không ai gọi thì đừng chen vào chuyện này.
+            reply = await ask_deepseek(
+                self._api_key, build_messages(history, f"{situation}\n\n{note}\n\n{TABOO_NOTE}")
+            )
+            return TABOO_LINE if confesses_taboo(reply) else reply
         situation = with_game_facts(situation, self.students.facts([text for _name, text in history]))
         if self.casino is not None and (facts := casino_facts([text for _name, text in history])):
             situation = f"{situation}\n\n{facts}"
@@ -400,9 +454,10 @@ class JailBot(discord.Client):
         # Lúc tự chen thì không mời gửi ảnh, không thì hắn xen vào chuyện riêng chỉ để gửi ảnh.
         if note != CHIME_NOTE and (me is None or channel.permissions_for(me).attach_files):
             note = f"{self.reactions.offer()}\n\n{note}".strip()
-        return await ask_deepseek(
+        reply = await ask_deepseek(
             self._api_key, build_messages(history, f"{situation}\n\n{note}" if note else situation)
         )
+        return TABOO_LINE if confesses_taboo(reply) else reply
 
     async def _deliver(self, send, reply: str) -> None:
         text, image = self.reactions.take(reply)
@@ -424,6 +479,8 @@ class JailBot(discord.Client):
             async for old in channel.history(limit=HISTORY_MESSAGES, before=message):
                 if old.clean_content:
                     name = None if old.author.id == self.user.id else old.author.display_name
+                    if name is None and is_taboo(old.clean_content):
+                        continue  # Đọc lại câu lỡ miệng của mình thì dễ nói tiếp theo hướng đó.
                     lines.append((name, old.clean_content))
         except discord.HTTPException as error:
             logger.info("%s không đọc được tin cũ: %s", NAME, type(error).__name__)

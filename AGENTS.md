@@ -256,7 +256,8 @@ test.
 - Bigdeck only talks in the configured jail channel. Uncalled messages are debounced, spaced a minute apart, and may
   end in `[im]` (sent as nothing); errors on uncalled turns stay silent. It reads the inmate row for banter and
   must never change sentences; game or sentence outcomes belong to code, not the model. Keep its prompt, context,
-  and provider separate from Peto's, keep the hard rules in `PERSONA`, and never let its failure stop Peto.
+  and provider separate from Peto's, keep the hard rules in `PERSONA` and the
+  `is_taboo`/`confesses_taboo` checks (he must never admit to or joke about child abuse or sexual crimes), and never let its failure stop Peto.
 
 - Buckshot: outcomes come only from the shuffled shells. The dealer must decide from `live_chance`, never from
   `shells`, and its lines are fixed text without AI. The

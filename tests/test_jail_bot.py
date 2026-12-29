@@ -315,6 +315,37 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
     def test_image_tag_survives_reply_cleaning(self):
         self.assertEqual(jail_bot.clean_reply("[ảnh: cuoi]"), "[ảnh: cuoi]")
 
+    def test_taboo_words_are_recognised_without_false_alarms(self):
+        for text in ("Ey bigdeck mi vô tù vì tội ấm dâu hả", "ấu dâm à", "m là PEDO", "au dam ha", "tội hiếp dâm",
+                     "ấ.u d.â.m", "thích gái nhỏ hả", "có ông chú đòi t gửi ảnh, t 14 tuổi"):
+            self.assertTrue(jail_bot.is_taboo(text), text)
+        for text in ("m ấm đầu à", "sấu dầm chua", "đậm đà", "spam ảnh nhạy cảm", "quay roi ae",
+                     "t 16 tuổi nè", "gửi ảnh coi", "18 tuổi xin ảnh roll"):
+            self.assertFalse(jail_bot.is_taboo(text), text)
+
+    async def test_never_confesses_to_a_taboo_crime(self):
+        self.ask.return_value = "ấm dâu là tội nhẹ nhất trong bản lý lịch của t rồi 💀"
+        message = self.message("bigdeck m vô tù vì tội ấm dâu hả", history=[
+            SimpleNamespace(clean_content="ấu dâm thì sao", author=SimpleNamespace(id=ME, display_name="Bigdeck"))
+        ])
+        with patch("jail_bot.random.random", return_value=0.0):
+            await self.client.on_message(message)
+        message.reply.assert_awaited_once_with(jail_bot.TABOO_LINE, mention_author=False)
+        sent = self.ask.await_args.args[1]
+        self.assertIn(jail_bot.TABOO_NOTE, sent[-2]["content"])
+        self.assertNotIn("ảnh meme: kết", sent[-2]["content"])
+        self.assertFalse(any(item["role"] == "assistant" for item in sent))
+        self.assertTrue(jail_bot.confesses_taboo("t cũng không khinh loại người như vậy"))
+        self.ask.return_value = "không nha, ấu dâm thì t khinh"
+        message = self.message("bigdeck ấm dâu")
+        await self.client.on_message(message)
+        self.assertEqual(message.reply.await_args.args, ("không nha, ấu dâm thì t khinh",))
+
+    async def test_does_not_chime_into_taboo_talk(self):
+        await self.say(self.message("ê nghe nói thằng kia ấu dâm"))
+        self.ask.assert_not_awaited()
+        self.send.assert_not_awaited()
+
     async def test_provider_failure_is_reported_once(self):
         self.ask.side_effect = jail_bot.DeepSeekError("HTTP 402")
         first, second = self.message(), self.message()
