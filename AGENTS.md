@@ -74,6 +74,7 @@ not part of the normal unit suite.
 - `jail_bot.py` / `features/jail_companion.py`: Bigdeck, an optional second Discord client in the same process
   that chats in the jail through DeepSeek with its own token and prompt. `blue_archive.py` looks characters up by
   name in a daily SchaleDB copy; keep it to combat data and keep the last good copy when a refresh fails.
+  `bigdeck_reactions/` holds his images outside Git (the repo is public); copy it to the VPS separately.
 - `tests/`: offline-first unit and regression tests.
 - `scripts/manual/`: opt-in diagnostics that may contact external services.
 

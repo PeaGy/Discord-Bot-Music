@@ -1,6 +1,8 @@
 import asyncio
+import tempfile
 import unittest
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -112,7 +114,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             settings=AsyncMock(return_value=ModerationSettings(7, jail_channel_id=JAIL)),
             inmate=AsyncMock(return_value=inmate(release_at=9999999999)),
         )
-        self.send, self.can_send, self.now = AsyncMock(), True, 1000.0
+        self.send, self.can_send, self.can_attach, self.now = AsyncMock(), True, True, 1000.0
         for name, value in (("CHIME_DELAY_SECONDS", 0.01), ("time", SimpleNamespace(
                 time=lambda: 1000, monotonic=lambda: self.now))):
             delay = patch(f"jail_bot.{name}", value)
@@ -120,6 +122,9 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(delay.stop)
         self.client = jail_bot.JailBot("k", lambda: self.store)
         self.client._connection.user = SimpleNamespace(id=ME)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.client.reactions = jail_bot.Reactions(folder.name)
         patcher = patch("jail_bot.ask_deepseek", AsyncMock(return_value="gì m"))
         self.ask = patcher.start()
         self.addCleanup(patcher.stop)
@@ -140,7 +145,9 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             channel=SimpleNamespace(
                 id=channel, typing=typing, history=past, send=self.send,
                 guild=SimpleNamespace(id=7, me=object()),
-                permissions_for=lambda _me: SimpleNamespace(send_messages=self.can_send),
+                permissions_for=lambda _me: SimpleNamespace(
+                    send_messages=self.can_send, attach_files=self.can_attach
+                ),
             ),
         )
 
@@ -257,6 +264,56 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         situation = self.ask.await_args.args[1][-2]["content"]
         self.assertIn("ăn vụng bánh", situation)
         self.assertIn(jail_bot.GREET_NOTE, situation)
+
+    def add_images(self, *names):
+        for name in names:
+            (self.client.reactions.folder / name).write_bytes(b"x")
+
+    async def test_sends_the_chosen_image_once_in_a_while(self):
+        self.add_images("khoc-lon.jpg", "cuoi.png", "ghi-chu.txt")
+        self.ask.return_value = "xịt rồi 😭💢 [ảnh: khoc-lon]"
+        with patch("jail_bot.random.random", return_value=0.0):
+            message = self.message()
+            await self.client.on_message(message)
+            offer = self.ask.await_args.args[1][-2]["content"]
+            self.assertIn("khoc-lon", offer)
+            self.assertNotIn("ghi-chu", offer)
+            self.assertEqual(message.reply.await_args.args, ("xịt rồi 😭💢",))
+            self.assertEqual(message.reply.await_args.kwargs["file"].filename, "khoc-lon.jpg")
+            await self.client.on_message(self.message())
+            self.assertNotIn("khoc-lon", self.ask.await_args.args[1][-2]["content"])
+        with patch("jail_bot.random.random", return_value=0.99):
+            await self.client.on_message(self.message())
+            self.assertNotIn("ảnh meme", self.ask.await_args.args[1][-2]["content"])
+
+    async def test_no_image_offer_when_chiming_in(self):
+        self.add_images("cuoi.png")
+        with patch("jail_bot.random.random", return_value=0.0):
+            await self.say(self.message("chán"))
+        self.assertNotIn("ảnh meme", self.ask.await_args.args[1][-2]["content"])
+
+    async def test_no_image_without_permission(self):
+        self.add_images("cuoi.png")
+        self.can_attach = False
+        with patch("jail_bot.random.random", return_value=0.0):
+            await self.client.on_message(self.message())
+        self.assertNotIn("ảnh meme", self.ask.await_args.args[1][-2]["content"])
+
+    async def test_unknown_image_or_failed_upload_still_sends_the_text(self):
+        self.add_images("cuoi.png")
+        self.ask.return_value = "gì m [ảnh: ../.env]"
+        message = self.message()
+        await self.client.on_message(message)
+        message.reply.assert_awaited_once_with("gì m", mention_author=False)
+        self.ask.return_value = "gì m [ảnh: cuoi.png]"
+        message = self.message()
+        message.reply.side_effect = [discord.HTTPException(MagicMock(status=413, reason="x"), "x"), None]
+        with self.assertLogs(jail_bot.logger, "WARNING"):
+            await self.client.on_message(message)
+        self.assertEqual(message.reply.await_args.args, ("gì m",))
+
+    def test_image_tag_survives_reply_cleaning(self):
+        self.assertEqual(jail_bot.clean_reply("[ảnh: cuoi]"), "[ảnh: cuoi]")
 
     async def test_provider_failure_is_reported_once(self):
         self.ask.side_effect = jail_bot.DeepSeekError("HTTP 402")

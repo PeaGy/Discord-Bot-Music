@@ -7,10 +7,15 @@ Bigdeck không có quyền gì với án tù: mọi việc thả người hay c�
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import os
+import random
 import re
 import time
 from collections import defaultdict, deque
+from functools import partial
+from pathlib import Path
 
 import aiohttp
 import discord
@@ -42,6 +47,11 @@ CHIME_DELAY_SECONDS = 4
 CHIME_GAP_SECONDS = 60
 LISTEN_GAP_SECONDS = 20
 FOLLOW_UP_SECONDS = 45
+# Tỉ lệ tin được mời kèm ảnh. Hắn bỏ qua khoảng 3 trên 10 lần mời, nên thực tế gần 1 trên 4 tin.
+REACTION_CHANCE = 0.35
+REACTION_MEMORY = 5
+REACTION_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+REACTION_MAX_BYTES = 10 * 1024 * 1024
 
 TIRED_LINE = "m nói nhiều quá, t mỏi mồm rồi. lát quay lại =))"
 ERROR_LINE = "lag quá đợi tí"
@@ -69,8 +79,11 @@ mức chính mày cũng không nhớ hết. Láo cá, lươn lẹo, coi luật n
 
 Cách nói:
 - Xưng "t", gọi người khác là "m". Viết như nhắn tin: 1-2 câu ngắn, viết thường.
-- Gen Z, cứ khoảng hai câu thì một câu spam "😭💢", hay lặp liền tay kiểu "😭😭💢" hoặc
-  "💢💢", nhất là lúc cay cú, than thở, làm quá lên. Mấy câu còn lại thì "=))" hoặc "♿".
+- Gen Z, emoji theo chuyện đang nói, mỗi tin chỉ đặt ở một chỗ, thường là cuối câu:
+  + Nhắc tới game, roll, raid: luôn là nguyên cặp "😭💢", không tách ra.
+  + Chuyện hài, khịa, chém gió: "😭" hoặc "💀".
+  + Lâu lâu mới "♿" hoặc "=))". Câu bình thường thì khỏi emoji.
+  + Chuyện buồn, nghiêm túc: không dùng cái nào.
 - Trả lời đúng điều người ta vừa nói trước, rồi mới khịa.
 - Khoái khịa tội của người đang nói và chém gió về mấy tội nhảm nhí của mình.
 - Nghiện Blue Archive, lâu lâu than roll xịt hoặc rủ người khác chơi. Đừng câu nào cũng lôi
@@ -105,7 +118,8 @@ _CALLING = re.compile(r"(?<!\w)(\w+)\s+ơi(?!\w)")
 _NOT_NAMES = {"trời", "giời", "má", "mẹ", "ôi", "m", "mày", "ai", "ông", "cha", "anh", "ca", "bro", "tù"}
 _SILENCE = re.compile(r"^\W*im(?:\s+lặng)?\W*$|\[\s*im\b", re.IGNORECASE)
 # Lâu lâu model chép lại tin vừa đọc trong ngoặc vuông trước khi trả lời.
-_QUOTED = re.compile(r"^\s*\[[^\]\n]{1,60}:[^\]\n]*\]\s*")
+_REACTION = re.compile(r"\[\s*(?:ảnh|anh)\s*:\s*([^\]\n]*)\]?", re.IGNORECASE)
+_QUOTED = re.compile(r"^\s*\[(?!\s*(?:ảnh|anh)\s*:)[^\]\n]{1,60}:[^\]\n]*\]\s*")
 _OWN_LABEL = re.compile(r"^\s*big\s?deck\s*:\s*", re.IGNORECASE)
 
 
@@ -134,7 +148,7 @@ def wants_silence(reply: str) -> bool:
 def describe_speaker(name: str, inmate, now: int) -> str:
     """Tình trạng của người đang nói, để khịa cho trúng tội."""
     if inmate is None or inmate.release_at <= now:
-        return f"Người đang nói với mày là {name}: không ở tù, chỉ ghé vào ngó."
+        return f"Người đang nói với mày là {name}: khách, không ở tù. Đừng lôi chuyện này ra nói mỗi câu."
     left = rules.format_duration(max(60, inmate.release_at - now))
     return (
         f"Người đang nói với mày là {name}: đang ngồi tù, còn khoảng {left}. "
@@ -171,6 +185,46 @@ def build_messages(history: list[tuple[str | None, str]], situation: str) -> lis
     # Đặt sát tin cuối để phần đầu không đổi, nhờ vậy DeepSeek tính giá cache.
     messages.insert(len(messages) - 1, {"role": "system", "content": situation})
     return messages
+
+
+class Reactions:
+    """Ảnh reaction trong một thư mục; tên file nói lúc nào thì dùng, ví dụ khoc-lon-roll-xit.jpg."""
+
+    def __init__(self, folder: str | Path | None = None):
+        self.folder = Path(folder or os.getenv("JAIL_BOT_REACTIONS_DIR", "").strip() or "bigdeck_reactions")
+        self._recent: deque[str] = deque(maxlen=REACTION_MEMORY)
+
+    def _files(self) -> dict[str, Path]:
+        try:
+            return {
+                path.stem: path for path in sorted(self.folder.iterdir())
+                if path.suffix.lower() in REACTION_TYPES and path.stat().st_size <= REACTION_MAX_BYTES
+            }
+        except OSError:
+            return {}
+
+    def offer(self) -> str:
+        """Lời nhắc cho lượt được kèm ảnh; rỗng nếu lượt này không."""
+        if random.random() >= REACTION_CHANCE:
+            return ""
+        names = [name for name in self._files() if name not in self._recent]
+        if not names:
+            return ""
+        random.shuffle(names)
+        return (
+            "Lượt này gửi kèm một ảnh meme: kết thúc câu trả lời bằng đúng dạng [ảnh: tên-ảnh]. Chọn tên hợp "
+            "nhất với cảm xúc của câu mày vừa viết, trong số: " + ", ".join(names) + ". "
+            f"Chỉ bỏ ảnh khi chuyện buồn, nghiêm túc hoặc khi mày trả lời {SILENT_REPLY}"
+        )
+
+    def take(self, reply: str) -> tuple[str, Path | None]:
+        """Tách ``[ảnh: tên]`` khỏi câu trả lời; tên không có thật thì chỉ bỏ đi."""
+        found = _REACTION.search(reply)
+        text = _REACTION.sub("", reply).strip()
+        path = self._files().get(found[1].strip().rsplit(".", 1)[0]) if found else None
+        if path is not None:
+            self._recent.append(path.stem)
+        return text, path
 
 
 async def _request(session, api_key: str, payload: dict) -> str:
@@ -243,6 +297,7 @@ class JailBot(discord.Client):
         self._api_key = api_key
         self._get_store = get_store
         self.students = students or StudentBook()
+        self.reactions = Reactions()
         self._recent: defaultdict[int, deque] = defaultdict(deque)
         self._answering: set[int] = set()
         self._turn = asyncio.Lock()
@@ -323,7 +378,7 @@ class JailBot(discord.Client):
                         return
                     self._error_notice_at = time.monotonic()
                     reply = ERROR_LINE
-            await message.reply(reply, mention_author=False)
+            await self._deliver(partial(message.reply, mention_author=False), reply)
             self._spoke(message.channel.id, message.author.id)
 
     async def _compose(self, channel, message, store, *, person=None, note: str = "") -> str:
@@ -335,9 +390,25 @@ class JailBot(discord.Client):
         if not history:
             history = [(person.display_name, "(vừa vào tù, chưa nói gì)")]
         situation = with_game_facts(situation, self.students.facts([text for _name, text in history]))
+        me = channel.guild.me
+        # Lúc tự chen thì không mời gửi ảnh, không thì hắn xen vào chuyện riêng chỉ để gửi ảnh.
+        if note != CHIME_NOTE and (me is None or channel.permissions_for(me).attach_files):
+            note = f"{self.reactions.offer()}\n\n{note}".strip()
         return await ask_deepseek(
             self._api_key, build_messages(history, f"{situation}\n\n{note}" if note else situation)
         )
+
+    async def _deliver(self, send, reply: str) -> None:
+        text, image = self.reactions.take(reply)
+        if image is not None:
+            try:
+                data = await asyncio.to_thread(image.read_bytes)
+                await send(text or None, file=discord.File(io.BytesIO(data), filename=image.name))
+                return
+            except (discord.HTTPException, OSError) as error:
+                logger.warning("%s không gửi được ảnh %s: %s", NAME, image.name, type(error).__name__)
+        if text:
+            await send(text)
 
     async def _history(self, channel, message) -> list[tuple[str | None, str]]:
         lines = []
@@ -400,7 +471,7 @@ class JailBot(discord.Client):
                 note = FOLLOW_UP_NOTE if following_up else CHIME_NOTE
                 reply = await self._compose(channel, message, store, note=note)
                 if not wants_silence(reply):
-                    await channel.send(reply)
+                    await self._deliver(channel.send, reply)
                     self._spoke(channel.id, message.author.id)
         except DeepSeekError as error:
             logger.info("%s bỏ qua một lượt góp lời: %s", NAME, error)
@@ -425,7 +496,7 @@ class JailBot(discord.Client):
             async with self._turn:
                 reply = await self._compose(channel, None, store, person=person, note=GREET_NOTE)
                 if not wants_silence(reply):
-                    await channel.send(reply)
+                    await self._deliver(channel.send, reply)
                     self._spoke(channel.id, person.id)
         except (DeepSeekError, discord.HTTPException) as error:
             logger.info("%s không chào được người mới: %s", NAME, error)
