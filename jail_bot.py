@@ -22,6 +22,7 @@ import discord
 
 import moderation as rules
 from blue_archive import StudentBook
+from buckshot_table import Casino, casino_facts
 
 
 logger = logging.getLogger(__name__)
@@ -307,9 +308,12 @@ class JailBot(discord.Client):
         self._spoke_at: dict[int, float] = {}
         self._listened_at: dict[int, float] = {}
         self._partner: dict[int, int | None] = {}
+        self.casino: Casino | None = None
 
     async def on_ready(self) -> None:
         logger.info("%s sẵn sàng trong nhà tù (%s server)", NAME, len(self.guilds))
+        if self.casino is not None:
+            await self.casino.open()
 
     def _is_called(self, message: discord.Message) -> bool:
         if self.user in message.mentions or calls_bigdeck(message.content):
@@ -390,6 +394,8 @@ class JailBot(discord.Client):
         if not history:
             history = [(person.display_name, "(vừa vào tù, chưa nói gì)")]
         situation = with_game_facts(situation, self.students.facts([text for _name, text in history]))
+        if self.casino is not None and (facts := casino_facts([text for _name, text in history])):
+            situation = f"{situation}\n\n{facts}"
         me = channel.guild.me
         # Lúc tự chen thì không mời gửi ảnh, không thì hắn xen vào chuyện riêng chỉ để gửi ảnh.
         if note != CHIME_NOTE and (me is None or channel.permissions_for(me).attach_files):

@@ -273,7 +273,8 @@ class Moderation(commands.Cog):
             f"-# Gõ `!đào` để vượt ngục: {rules.ESCAPE_CHANCE:.0%} thoát ngay, "
             f"bị tóm thì cộng {rules.format_duration(rules.ESCAPE_PENALTY_SECONDS)}.\n"
             f"-# Chép `{rules.PENANCE_TEXT}` để giảm "
-            f"{rules.format_duration(rules.PENANCE_REWARD_SECONDS)}. Gõ `!án` xem còn bao lâu.",
+            f"{rules.format_duration(rules.PENANCE_REWARD_SECONDS)}. Gõ `!án` xem còn bao lâu."
+            + self._casino_hint(guild),
             target,
         )
         if not serving:
@@ -284,6 +285,16 @@ class Moderation(commands.Cog):
             warning = f"\n⚠️ Mình chưa khóa được, tù nhân vẫn thấy: {names}"
         return release_at, warning
 
+    @staticmethod
+    def _casino_hint(guild: discord.Guild) -> str:
+        casino = guild.get_channel(rules.casino_channel_id())
+        if casino is None:
+            return ""
+        return (
+            f"\n-# Hoặc qua {casino.mention} chơi Buckshot: thắng ra tù ngay, "
+            f"thua cộng {rules.format_duration(rules.GAMBLE_PENALTY_SECONDS)}."
+        )
+
     async def _lock_channels(self, member, role, jail_channel, channels) -> list:
         """Khóa riêng cho một người những kênh họ vẫn thấy. Trả về kênh không khóa được.
 
@@ -293,7 +304,7 @@ class Moderation(commands.Cog):
         locked = await self.store.locks(guild.id, member.id)
         targets = [
             channel for channel in channels
-            if channel.id != jail_channel.id
+            if channel.id not in (jail_channel.id, rules.casino_channel_id())
             and channel.id not in locked
             # Khóa danh mục sẽ lan xuống kênh con đang đồng bộ, lúc trả lại dễ sai.
             and not isinstance(channel, discord.CategoryChannel)
@@ -527,6 +538,11 @@ class Moderation(commands.Cog):
                 f"vượt ngục hụt **{escapes.attempts} lần** "
                 f"(cộng {rules.format_duration(escapes.penalty)})"
             )
+        gambles = await self.store.gamble_log(*key)
+        if gambles.losses:
+            parts.append(
+                f"thua Buckshot **{gambles.losses} ván** (cộng {rules.format_duration(gambles.penalty)})"
+            )
         done = ", ".join(parts) or "chưa chép phạt hay vượt ngục lần nào"
         await self._say_in_jail(
             message.channel,
@@ -552,18 +568,9 @@ class Moderation(commands.Cog):
                 return await self._react(message, "⏳")
             won = rules.escape_succeeds()
             if won:
-                # Đặt hết án trước: gỡ role lỗi thì vòng lặp vẫn thả tiếp.
-                await self.store.put_inmate(replace(inmate, release_at=now))
-                try:
-                    await self._free(guild, person.id, "Vượt ngục thành công")
-                except discord.HTTPException as error:
-                    logger.warning("Vượt ngục được nhưng chưa gỡ được role user=%s: %s", person.id, error)
+                await self._free_early(guild, inmate, now, "Vượt ngục thành công")
             else:
-                release_at = min(
-                    inmate.release_at + rules.ESCAPE_PENALTY_SECONDS,
-                    now + rules.MAX_SENTENCE_SECONDS,
-                )
-                await self.store.put_inmate(replace(inmate, release_at=release_at))
+                release_at = await self._extend(inmate, now, rules.ESCAPE_PENALTY_SECONDS)
                 await self.store.save_escape_log(
                     guild.id, person.id, EscapeLog(log.attempts + 1, penalty, now)
                 )
@@ -577,6 +584,56 @@ class Moderation(commands.Cog):
                 f"Hạn tù tăng thêm **{added}**, tổng: **{total}**. Ra tù <t:{release_at}:R>"
             )
         await self._say_in_jail(message.channel, text, None)
+
+    async def _free_early(self, guild: discord.Guild, inmate: Inmate, now: int, reason: str) -> None:
+        """Thả trước hạn. Gọi khi đang giữ khóa của server."""
+        # Đặt hết án trước: gỡ role lỗi thì vòng lặp vẫn thả tiếp.
+        await self.store.put_inmate(replace(inmate, release_at=now))
+        try:
+            await self._free(guild, inmate.user_id, reason)
+        except discord.HTTPException as error:
+            logger.warning("%s nhưng chưa gỡ được role user=%s: %s", reason, inmate.user_id, error)
+
+    async def _extend(self, inmate: Inmate, now: int, seconds: int) -> int:
+        release_at = min(inmate.release_at + seconds, now + rules.MAX_SENTENCE_SECONDS)
+        await self.store.put_inmate(replace(inmate, release_at=release_at))
+        return release_at
+
+    # Hai hàm dưới cho sòng Buckshot (buckshot_table.py) gọi.
+
+    async def gamble_refusal(self, guild_id: int, user_id: int) -> str | None:
+        """Vì sao người này chưa được ngồi vào bàn, hoặc None."""
+        if not await self.is_serving(guild_id, user_id):
+            return "Bàn này chỉ dành cho tù nhân."
+        log = await self.store.gamble_log(guild_id, user_id)
+        if log.penalty + rules.GAMBLE_PENALTY_SECONDS > rules.GAMBLE_MAX_PENALTY_SECONDS:
+            return "Ngươi thua đủ rồi. Ngồi cho hết án."
+        ready_at = log.last_at + rules.GAMBLE_COOLDOWN_SECONDS
+        if ready_at > time.time():
+            return f"Súng còn nóng. Quay lại <t:{ready_at}:R>."
+        return None
+
+    async def settle_gamble(self, guild_id: int, user_id: int, won: bool) -> int | None:
+        """Chốt một ván; trả về giờ ra tù, None nếu người này đã hết án từ trước."""
+        async with self._locks[guild_id]:
+            inmate = await self.store.inmate(guild_id, user_id)
+            if not self._serving(inmate):
+                return None
+            now = int(time.time())
+            if won:
+                guild = self.bot.get_guild(guild_id)
+                if guild is None:
+                    # Peto đang mất kết nối: hết án ngay, vòng lặp sẽ thả khi nối lại.
+                    await self.store.put_inmate(replace(inmate, release_at=now))
+                else:
+                    await self._free_early(guild, inmate, now, "Thắng Buckshot")
+                return now
+            log = await self.store.gamble_log(guild_id, user_id)
+            release_at = await self._extend(inmate, now, rules.GAMBLE_PENALTY_SECONDS)
+            await self.store.save_gamble_log(guild_id, user_id, rules.GambleLog(
+                log.losses + 1, log.penalty + rules.GAMBLE_PENALTY_SECONDS, now
+            ))
+            return release_at
 
     @staticmethod
     async def _react(message: discord.Message, emoji: str) -> None:
@@ -621,7 +678,7 @@ class Moderation(commands.Cog):
 
     async def _hide_new_channel(self, channel, role: discord.Role) -> None:
         # Kênh nhà tù được tạo kèm quyền riêng nên không rơi vào đây.
-        if channel.overwrites_for(role).view_channel is not None:
+        if channel.overwrites_for(role).view_channel is not None or channel.id == rules.casino_channel_id():
             return
         try:
             await self._hide_channel(channel, role)
@@ -724,7 +781,7 @@ class Moderation(commands.Cog):
                 guild.channels, key=lambda item: not isinstance(item, discord.CategoryChannel)
             )
             for item in ordered:
-                if item.id == channel.id:
+                if item.id in (channel.id, rules.casino_channel_id()):
                     continue
                 if item.overwrites_for(role).view_channel is not False:
                     try:

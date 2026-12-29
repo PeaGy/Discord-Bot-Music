@@ -75,6 +75,8 @@ not part of the normal unit suite.
   that chats in the jail through DeepSeek with its own token and prompt. `blue_archive.py` looks characters up by
   name in a daily SchaleDB copy; keep it to combat data and keep the last good copy when a refresh fails.
   `bigdeck_reactions/` holds his images outside Git (the repo is public); copy it to the VPS separately.
+- `buckshot.py` / `buckshot_table.py`: Buckshot Roulette for inmates in `JAIL_CASINO_CHANNEL_ID`. The first file is
+  pure rules plus the dealer, the second is the Discord table run by Bigdeck's client.
 - `tests/`: offline-first unit and regression tests.
 - `scripts/manual/`: opt-in diagnostics that may contact external services.
 
@@ -255,6 +257,11 @@ test.
   end in `[im]` (sent as nothing); errors on uncalled turns stay silent. It reads the inmate row for banter and
   must never change sentences; game or sentence outcomes belong to code, not the model. Keep its prompt, context,
   and provider separate from Peto's, keep the hard rules in `PERSONA`, and never let its failure stop Peto.
+
+- Buckshot: outcomes come only from the shuffled shells. The dealer must decide from `live_chance`, never from
+  `shells`, and its lines are fixed text without AI. Sentences change only through `gamble_refusal` and
+  `settle_gamble` in the Moderation cog. Jail code must leave the casino channel's permissions alone. Games live
+  in memory; one cut off by a restart does not count.
 
 ## Game notifications
 

@@ -33,6 +33,11 @@ ESCAPE_PENALTY_SECONDS = 5 * 60
 ESCAPE_MAX_PENALTY_SECONDS = 2 * 3600
 _ESCAPE_WORDS = {"!đào", "!dao"}
 
+# Sòng Buckshot: thắng ra tù ngay, thua cộng án.
+GAMBLE_PENALTY_SECONDS = 10 * 60
+GAMBLE_MAX_PENALTY_SECONDS = 2 * 3600
+GAMBLE_COOLDOWN_SECONDS = 2 * 60
+
 # Chép phạt: mỗi lần chép đúng được giảm án, tối đa nửa án.
 PENANCE_TEXT = "Em xin lỗi mommy Ducky, em hứa không tái phạm"
 PENANCE_COOLDOWN_SECONDS = 60
@@ -194,6 +199,12 @@ def penance_fits(sentence_seconds: int, reduced: int) -> bool:
     return (reduced + PENANCE_REWARD_SECONDS) * 2 <= sentence_seconds + reduced
 
 
+def casino_channel_id() -> int:
+    """Kênh sòng trong tù, 0 là không có."""
+    value = os.getenv("JAIL_CASINO_CHANNEL_ID", "").strip()
+    return int(value) if value.isdecimal() else 0
+
+
 def escape_succeeds() -> bool:
     return random.random() < ESCAPE_CHANCE
 
@@ -303,6 +314,15 @@ class PenanceLog:
 
 
 @dataclass(frozen=True, slots=True)
+class GambleLog:
+    """Các ván Buckshot trong án hiện tại."""
+
+    losses: int = 0
+    penalty: int = 0
+    last_at: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class RecordSummary:
     active_warnings: int
     warnings: int
@@ -389,6 +409,14 @@ class ModerationStore:
                     user_id INTEGER NOT NULL,
                     count INTEGER NOT NULL,
                     reduced INTEGER NOT NULL,
+                    last_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
+                );
+                CREATE TABLE IF NOT EXISTS moderation_gambles (
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    losses INTEGER NOT NULL,
+                    penalty INTEGER NOT NULL,
                     last_at INTEGER NOT NULL,
                     PRIMARY KEY (guild_id, user_id)
                 );
@@ -566,14 +594,14 @@ class ModerationStore:
 
     @staticmethod
     async def _forget_logs(db, guild_id: int, user_id: int) -> None:
-        for table in ("moderation_escapes", "moderation_penance"):
+        for table in ("moderation_escapes", "moderation_penance", "moderation_gambles"):
             await db.execute(
                 f"DELETE FROM {table} WHERE guild_id=? AND user_id=?",
                 (int(guild_id), int(user_id)),
             )
 
     async def reset_logs(self, guild_id: int, user_id: int) -> None:
-        """Án mới thì đếm lại số lần đào hầm và chép phạt."""
+        """Án mới thì đếm lại số lần đào hầm, chép phạt và thua bàn."""
         async with self._db() as db:
             await self._forget_logs(db, guild_id, user_id)
             await db.commit()
@@ -628,6 +656,25 @@ class ModerationStore:
                 "INSERT OR REPLACE INTO moderation_penance "
                 "(guild_id, user_id, count, reduced, last_at) VALUES (?, ?, ?, ?, ?)",
                 (int(guild_id), int(user_id), log.count, log.reduced, log.last_at),
+            )
+            await db.commit()
+
+    async def gamble_log(self, guild_id: int, user_id: int) -> GambleLog:
+        async with self._db() as db:
+            cursor = await db.execute(
+                "SELECT losses, penalty, last_at FROM moderation_gambles "
+                "WHERE guild_id=? AND user_id=?",
+                (int(guild_id), int(user_id)),
+            )
+            row = await cursor.fetchone()
+            return GambleLog(**dict(row)) if row else GambleLog()
+
+    async def save_gamble_log(self, guild_id: int, user_id: int, log: GambleLog) -> None:
+        async with self._db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO moderation_gambles "
+                "(guild_id, user_id, losses, penalty, last_at) VALUES (?, ?, ?, ?, ?)",
+                (int(guild_id), int(user_id), log.losses, log.penalty, log.last_at),
             )
             await db.commit()
 

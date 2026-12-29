@@ -64,6 +64,16 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 Bot thứ hai chạy cùng Peto, chỉ trò chuyện trong kênh nhà tù. Bigdeck trả lời khi được tag, reply hoặc gọi "bigdeck", tự chen vào khi có chuyện đáng khịa (cách nhau ít nhất một phút) và ra chào người mới vào tù. Bigdeck dùng DeepSeek, biết tội và hạn tù của người đang nói nhưng không thể thả ai hay đổi án. Khi có người hỏi về học sinh Blue Archive, Bigdeck tra vũ khí, vai trò và skill EX từ dữ liệu [SchaleDB](https://schaledb.com), cập nhật mỗi ngày vào `blue_archive_students.json`. Đặt `JAIL_BOT_TOKEN` và `DEEPSEEK_API_KEY` trong `.env`, bật **Message Content Intent**, rồi cấp quyền View Channel, Send Messages và Read Message History ở kênh nhà tù. Muốn Bigdeck lâu lâu gửi ảnh reaction, bỏ ảnh vào `bigdeck_reactions/` với tên file mô tả lúc dùng và cấp thêm Attach Files. Tin nhắn gần đây trong kênh đó được gửi tới DeepSeek.
 
+### 🔫Sòng Buckshot (tùy chọn)
+
+Tù nhân bấm **Ngồi vào bàn** trong kênh sòng để chơi Buckshot Roulette với Bigdeck: mỗi bên 5 máu, 9 loại đồ, từ lần nạp đạn thứ hai mới phát đồ. Thắng thì ra tù ngay, thua cộng 10 phút (tối đa 2 giờ mỗi án), nghỉ 2 phút giữa hai ván, bỏ bàn 2 phút là thua. Thứ tự đạn do code xáo và nhà cái không biết trước. Lời nhà cái viết sẵn, không gọi AI.
+
+Đặt `JAIL_CASINO_CHANNEL_ID` trong `.env` (cần Bigdeck đang chạy) rồi chỉnh quyền kênh:
+
+- Role **Tù nhân**: bật View Channel, Read Message History.
+- **@everyone**: tắt Send Messages, Create Public Threads, Create Private Threads, Send Messages in Threads.
+- Role của Bigdeck: bật View Channel, Send Messages, Read Message History.
+
 ### 🖼️Danbooru
 
 - Tìm ảnh anime, hình nền và thông tin tác giả/nguồn ảnh. `/artecchi` và `/artnsfw` chỉ dùng trong kênh Age-Restricted/NSFW.

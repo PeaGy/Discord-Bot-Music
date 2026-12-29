@@ -7,7 +7,9 @@ import os
 import discord
 from discord.ext import commands
 
+from buckshot_table import Casino
 from jail_bot import NAME, JailBot
+from moderation import casino_channel_id
 
 
 logger = logging.getLogger(__name__)
@@ -18,6 +20,10 @@ class JailCompanion(commands.Cog):
         self.bot = bot
         self._token = token
         self.client = JailBot(api_key, self._store)
+        if channel_id := casino_channel_id():
+            self.client.casino = Casino(
+                self.client, lambda: self.bot.get_cog("Moderation"), channel_id
+            )
         self._task: asyncio.Task | None = None
         self._students_task: asyncio.Task | None = None
 
