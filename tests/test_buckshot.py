@@ -25,7 +25,7 @@ def setup(shells, *, player=(), dealer=(), lives=(MAX_LIVES, MAX_LIVES), seed=1)
     """``shells`` như "LB": viên thật rồi viên giả."""
     game = Game(random.Random(seed))
     game.shells = [shell == "L" for shell in shells]
-    game.position, game.load, game.log, game.spent = 0, 2, [], []
+    game.position, game.load, game.log = 0, 2, []
     for side, items, count in zip(game.sides, (player, dealer), lives):
         side.items, side.lives = Counter(items), count
     return game
@@ -113,7 +113,8 @@ class RuleTests(unittest.TestCase):
         game.use(PLAYER, "inverter")
         self.assertEqual(game.live_chance(PLAYER), 0.0)
         game.use(PLAYER, "beer")
-        self.assertEqual((game.spent, game.inverted, game.turn), (["⚪🍺"], False, PLAYER))
+        self.assertIn("đạn giả", game.log[-1])
+        self.assertEqual((game.inverted, game.turn), (False, PLAYER))
         self.assertEqual(game.live_chance(PLAYER), 0.5)
         game.use(PLAYER, "phone")
         self.assertIn("viên thứ 2", game.log[-1])
@@ -121,6 +122,17 @@ class RuleTests(unittest.TestCase):
         game.sides[PLAYER].items["phone"] = 1
         game.shoot(PLAYER, PLAYER)
         self.assertIsNotNone(game.blocked(PLAYER, "phone"))
+
+    def test_log_keeps_only_what_followed_the_players_last_move(self):
+        game = setup("BBLB", player=["glass"])
+        game.use(PLAYER, "glass")
+        game.shoot(PLAYER, DEALER)
+        self.assertEqual(len(game.log), 1)
+        game.shoot(DEALER, PLAYER)
+        self.assertEqual(len(game.log), 2)
+        with self.assertRaises(ValueError):
+            game.use(PLAYER, "saw")  # Bấm hụt thì không mất lời thoại.
+        self.assertEqual(len(game.log), 2)
 
     def test_beer_on_the_last_shell_reloads(self):
         game = setup("L", player=["beer"])
@@ -318,6 +330,13 @@ class TableTests(unittest.IsolatedAsyncioTestCase):
             await view.act(click(self.user, self.channel), "self")
             await view.on_timeout()
         self.moderation.settle_gamble.assert_not_awaited()
+
+    async def test_table_does_not_count_shells_for_the_player(self):
+        view = await self.sit(setup("LBLB", player=["glass"]))
+        await view.act(click(self.user, self.channel), "use", "glass")
+        self.assertIn("đạn thật", text_of(self.shown()))
+        await view.act(click(self.user, self.channel), "dealer")
+        self.assertNotRegex(buckshot_table.describe(view.game, "Mây"), "[🔴⚪]|viên|thật|giả")
 
     async def test_released_during_the_game_cancels_it(self):
         view = await self.sit()

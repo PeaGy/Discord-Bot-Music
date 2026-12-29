@@ -9,7 +9,7 @@ import discord
 
 import moderation as rules
 from buckshot import (
-    BLANK, DEALER, ITEM_RULES, ITEMS, LIVE, MAX_LIVES, PLAYER, RULES, Game,
+    DEALER, ITEM_RULES, ITEMS, MAX_LIVES, PLAYER, RULES, Game,
 )
 
 
@@ -45,20 +45,8 @@ def _items(side) -> str:
     ) or "không có đồ"
 
 
-def _notes(game: Game) -> str:
-    """Những viên người chơi đã biết, để khỏi phải lội lại lời thoại cũ."""
-    notes = []
-    for index, live in sorted(game.sides[PLAYER].known.items()):
-        if index >= game.position:
-            here = index == game.position
-            shell = LIVE if live ^ (here and game.inverted) else BLANK
-            notes.append(f"viên {'trên nòng' if here else f'thứ {index - game.position + 1}'} {shell}")
-    return f"\n📝 Ngươi biết: {', '.join(notes)}" if notes else ""
-
-
 def describe(game: Game, name: str) -> str:
     dealer, player = game.sides[DEALER], game.sides[PLAYER]
-    live = sum(game.shells)
     status = [
         text for on, text in (
             (game.sawed, "🪚 súng đã cưa"),
@@ -70,11 +58,7 @@ def describe(game: Game, name: str) -> str:
     return (
         f"**Nhà cái** {_hearts(dealer.lives)}\n-# {_items(dealer)}\n"
         f"**{name}** {_hearts(player.lives)}\n-# {_items(player)}\n\n"
-        f"**Lần nạp {game.load}:** {live} {LIVE} thật, {len(game.shells) - live} {BLANK} giả, "
-        f"còn {game.shells_left} viên\n"
-        f"Đã ra: {' '.join(game.spent) or 'chưa viên nào'}"
-        + (f"\n{' · '.join(status)}" if status else "")
-        + _notes(game)
+        f"**Lần nạp {game.load}**" + (f"\n{' · '.join(status)}" if status else "")
     )
 
 

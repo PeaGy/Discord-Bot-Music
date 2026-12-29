@@ -259,7 +259,8 @@ test.
   and provider separate from Peto's, keep the hard rules in `PERSONA`, and never let its failure stop Peto.
 
 - Buckshot: outcomes come only from the shuffled shells. The dealer must decide from `live_chance`, never from
-  `shells`, and its lines are fixed text without AI. Sentences change only through `gamble_refusal` and
+  `shells`, and its lines are fixed text without AI. The
+  table must not list shell counts or known shells: remembering them is part of the game. Sentences change only through `gamble_refusal` and
   `settle_gamble` in the Moderation cog. Jail code must leave the casino channel's permissions alone. Games live
   in memory; one cut off by a restart does not count. Anyone not in jail gets a practice game, which must never
   touch a sentence.

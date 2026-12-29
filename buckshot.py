@@ -14,7 +14,7 @@ MIN_SHELLS, MAX_SHELLS = 2, 8
 MEDICINE_CHANCE = 0.5
 # Nhà cái chỉ tự bắn mình khi khả năng trúng đạn thật không quá mức này.
 SELF_SHOT_CHANCE = 0.34
-LOG_LINES = 8
+LOG_LINES = 25
 LIVE, BLANK = "🔴", "⚪"
 
 
@@ -41,6 +41,7 @@ HEALING = {"smoke", "medicine"}
 RULES = "\n".join((
     f"- Mỗi bên {MAX_LIVES} máu. Ai về 0 trước thì thua.",
     f"- Súng nạp {MIN_SHELLS}–{MAX_SHELLS} viên, báo số {LIVE} thật và {BLANK} giả, không ai biết thứ tự.",
+    "- Số đạn chỉ đọc một lần lúc nạp. Đã ra viên gì, đã soi được gì thì tự nhớ.",
     "- Bắn đối thủ: trúng đạn thật thì họ mất 1 máu. Thật hay giả đều hết lượt.",
     "- Tự bắn mình: đạn giả thì được đi tiếp, đạn thật thì mất máu và hết lượt.",
     "- Hết đạn thì nạp lại, người chơi đi trước. Máu giữ nguyên.",
@@ -69,13 +70,13 @@ class Game:
         self.sides = (Side(), Side())
         self.turn = PLAYER
         self.winner: int | None = None
+        # Chỉ giữ chuyện từ nước gần nhất của người chơi: nhớ đạn là một phần của trò này.
         self.log: list[str] = []
         self.load = 0
         self.shells: list[bool] = []
         self.position = 0
         self.inverted = False
         self.sawed = False
-        self.spent: list[str] = []
         self._reload()
 
     # --- Đọc trạng thái ----------------------------------------------------
@@ -132,6 +133,7 @@ class Game:
 
     def shoot(self, who: int, target: int) -> None:
         self._check_turn(who)
+        self._new_page(who)
         live = self._eject()
         damage = 2 if self.sawed else 1
         self.sawed = False
@@ -159,6 +161,7 @@ class Game:
         if key == "adrenaline":
             raise ValueError("adrenaline cần chọn món, dùng steal()")
         self._check_item(who, key)
+        self._new_page(who)
         self._take(self.sides[who], key)
         self._apply(who, key, "Ngươi" if who == PLAYER else "Ta")
 
@@ -166,6 +169,7 @@ class Game:
         self._check_turn(who)
         self._check_item(who, "adrenaline")
         self._check_item(who, key, stolen=True)
+        self._new_page(who)
         self._take(self.sides[who], "adrenaline")
         self._take(self.sides[1 - who], key)
         self._apply(who, key, "Ngươi tiêm adrenaline, lấy đồ của ta và" if who == PLAYER
@@ -187,7 +191,7 @@ class Game:
             )
             self._say(f"{emoji} {name} nghe điện thoại{heard}.")
         elif key == "beer":
-            live = self._eject(thrown=True)
+            live = self._eject()
             self._say(f"{emoji} {name} uống bia, bỏ một viên: {_shell(live)}.")
             if not self.shells_left:
                 self._reload()
@@ -253,6 +257,10 @@ class Game:
 
     # --- Nội bộ ------------------------------------------------------------
 
+    def _new_page(self, who: int) -> None:
+        if who == PLAYER:
+            self.log = []
+
     def _say(self, text: str) -> None:
         self.log = [*self.log, text][-LOG_LINES:]
 
@@ -271,11 +279,10 @@ class Game:
         if not side.items[key]:
             del side.items[key]
 
-    def _eject(self, *, thrown: bool = False) -> bool:
+    def _eject(self) -> bool:
         live = self.shells[self.position] ^ self.inverted
         self.position += 1
         self.inverted = False
-        self.spent.append((LIVE if live else BLANK) + ("🍺" if thrown else ""))
         return live
 
     def _pass_turn(self) -> None:
@@ -294,7 +301,7 @@ class Game:
         live = min(total - 1, max(1, total // 2 + self.rng.choice((-1, 0, 1))))
         self.shells = [True] * live + [False] * (total - live)
         self.rng.shuffle(self.shells)
-        self.position, self.inverted, self.sawed, self.spent = 0, False, False, []
+        self.position, self.inverted, self.sawed = 0, False, False
         for side in self.sides:
             side.known.clear()
             side.cuff = 0
