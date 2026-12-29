@@ -1,0 +1,174 @@
+import asyncio
+import unittest
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import discord
+
+import jail_bot
+from features import jail_companion
+from moderation import Inmate, ModerationSettings, PENANCE_TEXT
+
+
+JAIL, OTHER, ME, PERSON = 500, 600, 1, 9
+
+
+def inmate(**changes):
+    return Inmate(**{"guild_id": 7, "user_id": PERSON, "moderator_id": 2, "reason": "ăn vụng bánh",
+                     "started_at": 0, "release_at": 1200, **changes})
+
+
+class PromptTests(unittest.TestCase):
+    def test_name_call(self):
+        for text in ("bigdeck ơi", "ê Big Deck", "BIGDECK!"):
+            self.assertTrue(jail_bot.calls_bigdeck(text), text)
+        for text in ("", "bigdecks", "deck to", "xbigdeck"):
+            self.assertFalse(jail_bot.calls_bigdeck(text), text)
+
+    def test_speaker_situation(self):
+        text = jail_bot.describe_speaker("Mây", inmate(), now=0)
+        self.assertIn("20 phút", text)
+        self.assertIn("ăn vụng bánh", text)
+        for person in (None, inmate(release_at=5)):
+            self.assertIn("không ở tù", jail_bot.describe_speaker("Mây", person, now=10))
+
+    def test_messages_keep_the_fixed_prompt_first_and_the_caller_last(self):
+        messages = jail_bot.build_messages([("A", "x" * 999), (None, "gì"), ("Mây", "bigdeck")], "tình hình")
+        self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "system", "user"])
+        self.assertEqual(messages[0]["content"], jail_bot.PERSONA)
+        self.assertEqual(messages[-1]["content"], "Mây: bigdeck")
+        self.assertLess(len(messages[1]["content"]), 410)
+
+    def test_hard_rules_stay_in_the_prompt(self):
+        self.assertIn("không có quyền thả ai", jail_bot.PERSONA)
+        self.assertIn("Không nội dung tình dục hay tình ý, kể cả nói đùa", jail_bot.PERSONA)
+
+    def test_clean_reply(self):
+        self.assertEqual(jail_bot.clean_reply(" Bigdeck: gì m "), "gì m")
+        self.assertLessEqual(len(jail_bot.clean_reply("a b " * 999)), jail_bot.MAX_REPLY_CHARS + 1)
+
+
+class FakeResponse:
+    def __init__(self, status, data=None): self.status, self._data = status, data
+    async def json(self): return self._data
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_): return False
+
+
+class DeepSeekTests(unittest.IsolatedAsyncioTestCase):
+    async def ask(self, *responses):
+        session = MagicMock()
+        session.post = MagicMock(side_effect=responses)
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=False)
+        self.session = session
+        with patch("jail_bot.aiohttp.ClientSession", return_value=session), \
+                patch("jail_bot.asyncio.sleep", AsyncMock()):
+            return await jail_bot.ask_deepseek("khóa-bí-mật", [])
+
+    async def test_success_after_overload(self):
+        good = FakeResponse(200, {"choices": [{"message": {"content": "gì m"}}]})
+        self.assertEqual(await self.ask(FakeResponse(503), good), "gì m")
+        self.assertEqual(self.session.post.call_args.kwargs["json"]["thinking"], {"type": "disabled"})
+
+    async def test_errors_do_not_retry_or_leak_the_key(self):
+        for responses in ((FakeResponse(402),), (asyncio.TimeoutError(),), (FakeResponse(200, {"choices": []}),) * 2):
+            with self.assertRaises(jail_bot.DeepSeekError) as caught:
+                await self.ask(*responses)
+            self.assertNotIn("khóa", str(caught.exception))
+            self.assertEqual(self.session.post.call_count, len(responses))
+
+
+class ChatTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.store = SimpleNamespace(
+            settings=AsyncMock(return_value=ModerationSettings(7, jail_channel_id=JAIL)),
+            inmate=AsyncMock(return_value=inmate(release_at=9999999999)),
+        )
+        self.client = jail_bot.JailBot("k", lambda: self.store)
+        self.client._connection.user = SimpleNamespace(id=ME)
+        patcher = patch("jail_bot.ask_deepseek", AsyncMock(return_value="gì m"))
+        self.ask = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def message(self, text="bigdeck ơi", channel=JAIL, *, bot=False, replied_to=None, author=PERSON, history=()):
+        @asynccontextmanager
+        async def typing():
+            yield
+
+        async def past(**_options):
+            for item in history:
+                yield item
+
+        reference = replied_to and SimpleNamespace(resolved=SimpleNamespace(author=SimpleNamespace(id=replied_to)))
+        return SimpleNamespace(
+            guild=SimpleNamespace(id=7), author=SimpleNamespace(id=author, bot=bot, display_name="Mây"),
+            content=text, clean_content=text, mentions=[], reference=reference, reply=AsyncMock(),
+            channel=SimpleNamespace(id=channel, typing=typing, history=past),
+        )
+
+    async def test_answers_only_when_called_in_the_jail(self):
+        for message in (self.message("chán quá"), self.message(channel=OTHER), self.message(bot=True),
+                        self.message("hả", replied_to=PERSON), self.message("!đào", replied_to=ME),
+                        self.message(PENANCE_TEXT, replied_to=ME)):
+            await self.client.on_message(message)
+            message.reply.assert_not_awaited()
+        self.ask.assert_not_awaited()
+        for message in (self.message(), self.message("hả", replied_to=ME)):
+            await self.client.on_message(message)
+            message.reply.assert_awaited_once_with("gì m", mention_author=False)
+
+    async def test_mentions_can_never_ping(self):
+        self.assertEqual(self.client.allowed_mentions.to_dict(), discord.AllowedMentions.none().to_dict())
+
+    async def test_context_is_oldest_first_with_own_lines_marked(self):
+        def line(user, text): return SimpleNamespace(author=SimpleNamespace(id=user, display_name=f"U{user}"), clean_content=text)
+        await self.client.on_message(self.message(history=[line(ME, "sao"), line(8, "alo")]))
+        messages = self.ask.await_args.args[1]
+        self.assertEqual([m["content"] for m in messages if m["role"] != "system"], ["U8: alo", "sao", "Mây: bigdeck ơi"])
+        self.assertIn("ăn vụng bánh", messages[-2]["content"])
+
+    async def test_quota_warns_once_then_stays_silent(self):
+        replies = []
+        for _ in range(jail_bot.MESSAGES_PER_WINDOW + 3):
+            message = self.message()
+            await self.client.on_message(message)
+            replies += [call.args[0] for call in message.reply.await_args_list]
+        self.assertEqual(self.ask.await_count, jail_bot.MESSAGES_PER_WINDOW)
+        self.assertEqual(replies.count(jail_bot.TIRED_LINE), 1)
+        other = self.message(author=10)
+        await self.client.on_message(other)
+        other.reply.assert_awaited_once()
+
+    async def test_provider_failure_is_reported_once(self):
+        self.ask.side_effect = jail_bot.DeepSeekError("HTTP 402")
+        first, second = self.message(), self.message()
+        with self.assertLogs(jail_bot.logger, "WARNING"):
+            await self.client.on_message(first)
+            await self.client.on_message(second)
+        first.reply.assert_awaited_once_with(jail_bot.ERROR_LINE, mention_author=False)
+        second.reply.assert_not_awaited()
+
+
+class CompanionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_needs_both_keys(self):
+        bot = SimpleNamespace(add_cog=AsyncMock())
+        for env in ({}, {"JAIL_BOT_TOKEN": "a"}, {"DEEPSEEK_API_KEY": "b"}):
+            with patch.dict("os.environ", {"JAIL_BOT_TOKEN": "", "DEEPSEEK_API_KEY": "", **env}):
+                await jail_companion.setup(bot)
+        bot.add_cog.assert_not_awaited()
+
+    async def test_login_problems_never_reach_peto(self):
+        for error in (discord.LoginFailure("x"), discord.PrivilegedIntentsRequired(None), RuntimeError("x")):
+            cog = jail_companion.JailCompanion(MagicMock(), "token-bí-mật", "k")
+            with patch.object(cog.client, "start", AsyncMock(side_effect=error)), \
+                    self.assertLogs(jail_companion.logger, "ERROR") as logs:
+                await cog.cog_load()
+                await cog._task
+            self.assertNotIn("token-bí-mật", "".join(logs.output))
+            await cog.cog_unload()
+
+
+if __name__ == "__main__":
+    unittest.main()

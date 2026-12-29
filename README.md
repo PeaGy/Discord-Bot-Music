@@ -60,6 +60,10 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 - Peto cần **Manage Roles**, **Manage Channels**, **Timeout Members**. Không nhốt được chủ server và người có Administrator. Kênh mở riêng cho một role thì Peto khóa thêm cho đúng tù nhân đó và trả lại quyền cũ khi ra tù.
 - Peto chỉ phạt khi mod dùng lệnh; chat với AI không phạt hay thả được ai.
 
+### 🎭Bigdeck, bạn tù (tùy chọn)
+
+Bot thứ hai chạy cùng Peto, chỉ trò chuyện trong kênh nhà tù khi được tag, reply hoặc gọi "bigdeck". Bigdeck dùng DeepSeek, biết tội và hạn tù của người đang nói nhưng không thể thả ai hay đổi án. Đặt `JAIL_BOT_TOKEN` và `DEEPSEEK_API_KEY` trong `.env`, bật **Message Content Intent**, rồi cấp quyền View Channel, Send Messages và Read Message History ở kênh nhà tù. Tin nhắn gần đây trong kênh đó được gửi tới DeepSeek.
+
 ### 🖼️Danbooru
 
 - Tìm ảnh anime, hình nền và thông tin tác giả/nguồn ảnh. `/artecchi` và `/artnsfw` chỉ dùng trong kênh Age-Restricted/NSFW.
