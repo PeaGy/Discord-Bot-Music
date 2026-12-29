@@ -26,6 +26,12 @@ class PromptTests(unittest.TestCase):
         for text in ("", "bigdecks", "deck to", "xbigdeck"):
             self.assertFalse(jail_bot.calls_bigdeck(text), text)
 
+    def test_calling_someone_else(self):
+        for text in ("Rei ơi vô voice đi", "ê mây ơi"):
+            self.assertTrue(jail_bot.calls_someone_else(text), text)
+        for text in ("trời ơi hụt nữa", "m ơi", "bigdeck ơi", "thiệt hả", ""):
+            self.assertFalse(jail_bot.calls_someone_else(text), text)
+
     def test_speaker_situation(self):
         text = jail_bot.describe_speaker("Mây", inmate(), now=0)
         self.assertIn("20 phút", text)
@@ -46,6 +52,8 @@ class PromptTests(unittest.TestCase):
 
     def test_clean_reply(self):
         self.assertEqual(jail_bot.clean_reply(" Bigdeck: gì m "), "gì m")
+        self.assertEqual(jail_bot.clean_reply("[Mây: hụt nữa] kệ m"), "kệ m")
+        self.assertEqual(jail_bot.clean_reply("[im]"), "[im]")
         self.assertLessEqual(len(jail_bot.clean_reply("a b " * 999)), jail_bot.MAX_REPLY_CHARS + 1)
 
 
@@ -104,6 +112,12 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             settings=AsyncMock(return_value=ModerationSettings(7, jail_channel_id=JAIL)),
             inmate=AsyncMock(return_value=inmate(release_at=9999999999)),
         )
+        self.send, self.can_send, self.now = AsyncMock(), True, 1000.0
+        for name, value in (("CHIME_DELAY_SECONDS", 0.01), ("time", SimpleNamespace(
+                time=lambda: 1000, monotonic=lambda: self.now))):
+            delay = patch(f"jail_bot.{name}", value)
+            delay.start()
+            self.addCleanup(delay.stop)
         self.client = jail_bot.JailBot("k", lambda: self.store)
         self.client._connection.user = SimpleNamespace(id=ME)
         patcher = patch("jail_bot.ask_deepseek", AsyncMock(return_value="gì m"))
@@ -123,7 +137,11 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(
             guild=SimpleNamespace(id=7), author=SimpleNamespace(id=author, bot=bot, display_name="Mây"),
             content=text, clean_content=text, mentions=[], reference=reference, reply=AsyncMock(),
-            channel=SimpleNamespace(id=channel, typing=typing, history=past),
+            channel=SimpleNamespace(
+                id=channel, typing=typing, history=past, send=self.send,
+                guild=SimpleNamespace(id=7, me=object()),
+                permissions_for=lambda _me: SimpleNamespace(send_messages=self.can_send),
+            ),
         )
 
     async def test_answers_only_when_called_in_the_jail(self):
@@ -132,6 +150,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                         self.message(PENANCE_TEXT, replied_to=ME)):
             await self.client.on_message(message)
             message.reply.assert_not_awaited()
+        self.client._cancel_chime(JAIL)
         self.ask.assert_not_awaited()
         for message in (self.message(), self.message("hả", replied_to=ME)):
             await self.client.on_message(message)
@@ -165,6 +184,79 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         other = self.message(author=10)
         await self.client.on_message(other)
         other.reply.assert_awaited_once()
+
+    async def say(self, *messages):
+        for message in messages:
+            await self.client.on_message(message)
+        await asyncio.sleep(0.05)
+
+    async def test_chimes_in_once_per_burst_then_waits_a_minute(self):
+        await self.say(self.message("chán"), self.message("chán quá"), self.message("chán quá trời", author=10))
+        self.send.assert_awaited_once_with("gì m")
+        self.assertEqual(self.ask.await_count, 1)
+        self.assertIn(jail_bot.CHIME_NOTE, self.ask.await_args.args[1][-2]["content"])
+        self.now += 50
+        await self.say(self.message("nữa", author=11))
+        self.assertEqual(self.ask.await_count, 1)
+        self.now += 20
+        await self.say(self.message("nữa", author=11))
+        self.assertEqual(self.send.await_count, 2)
+
+    async def test_may_choose_silence(self):
+        for reply in ("[im]", "[im lặng]", "im.", "[im] =))"):
+            self.assertTrue(jail_bot.wants_silence(reply), reply)
+        for reply in ("im đi m", "t ngồi im nãy giờ", "gì m"):
+            self.assertFalse(jail_bot.wants_silence(reply), reply)
+        self.ask.return_value = "[im]"
+        await self.say(self.message("mai họp mấy giờ"))
+        self.send.assert_not_awaited()
+        self.now += 5
+        await self.say(self.message("9h nha"))
+        self.assertEqual(self.ask.await_count, 1)
+        self.now += jail_bot.LISTEN_GAP_SECONDS
+        await self.say(self.message("ok"))
+        self.assertEqual(self.ask.await_count, 2)
+
+    async def test_continues_with_the_person_it_just_answered(self):
+        await self.client.on_message(self.message())
+        self.now += 10
+        to_friend = self.message("vô voice đi")
+        to_friend.mentions = [SimpleNamespace(id=10)]
+        await self.say(self.message("xạo", author=10), to_friend, self.message("Rei ơi vô voice đi"))
+        self.send.assert_not_awaited()
+        await self.say(self.message("thiệt hả"))
+        self.send.assert_awaited_once_with("gì m")
+        self.assertIn(jail_bot.FOLLOW_UP_NOTE, self.ask.await_args.args[1][-2]["content"])
+
+    async def test_a_call_replaces_the_pending_chime(self):
+        called = self.message()
+        await self.say(self.message("chán"), called)
+        called.reply.assert_awaited_once()
+        self.send.assert_not_awaited()
+        self.assertEqual(self.ask.await_count, 1)
+
+    async def test_uncalled_failures_stay_silent(self):
+        self.ask.side_effect = jail_bot.DeepSeekError("HTTP 500")
+        await self.say(self.message("chán"))
+        self.send.assert_not_awaited()
+
+    async def test_without_send_permission_nothing_is_asked(self):
+        self.can_send = False
+        with self.assertLogs(jail_bot.logger, "WARNING") as logs:
+            await self.say(self.message("chán"), self.message())
+        self.assertEqual(len(logs.output), 1)
+        self.ask.assert_not_awaited()
+
+    async def test_greets_a_new_inmate(self):
+        channel = self.message().channel
+        person = SimpleNamespace(id=PERSON, display_name="Mây")
+        with patch.object(self.client, "is_ready", return_value=True), \
+                patch.object(self.client, "get_channel", return_value=channel):
+            await self.client.greet(7, person)
+        self.send.assert_awaited_once_with("gì m")
+        situation = self.ask.await_args.args[1][-2]["content"]
+        self.assertIn("ăn vụng bánh", situation)
+        self.assertIn(jail_bot.GREET_NOTE, situation)
 
     async def test_provider_failure_is_reported_once(self):
         self.ask.side_effect = jail_bot.DeepSeekError("HTTP 402")

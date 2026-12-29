@@ -35,6 +35,14 @@ class JailCompanion(commands.Cog):
             if task:
                 task.cancel()
 
+    @commands.Cog.listener()
+    async def on_member_jailed(self, member: discord.Member):
+        """Sự kiện riêng của Peto, phát từ commands/moderation.py khi có người mới vào tù."""
+        try:
+            await self.client.greet(member.guild.id, member)
+        except Exception:
+            logger.exception("%s chào người mới bị lỗi", NAME)
+
     async def _run(self):
         try:
             await self.client.start(self._token)

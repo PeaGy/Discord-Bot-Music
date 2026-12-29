@@ -250,7 +250,8 @@ test.
 - Peto posts in the jail but ignores inmates: `GrokChat._is_jailed` drops their mentions silently, and the
   jail role cannot use application commands there. `!đào` (escape: fixed 2%, public result),
   `!án` (status, self-deleting) and the copied penance line are therefore plain messages read by the cog. Visitors can read the jail but not talk.
-- Bigdeck only talks in the configured jail channel and only when called. It reads the inmate row for banter and
+- Bigdeck only talks in the configured jail channel. Uncalled messages are debounced, spaced a minute apart, and may
+  end in `[im]` (sent as nothing); errors on uncalled turns stay silent. It reads the inmate row for banter and
   must never change sentences; game or sentence outcomes belong to code, not the model. Keep its prompt, context,
   and provider separate from Peto's, keep the hard rules in `PERSONA`, and never let its failure stop Peto.
 

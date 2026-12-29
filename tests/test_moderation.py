@@ -168,6 +168,7 @@ class ModerationCase(unittest.IsolatedAsyncioTestCase):
             get_user=lambda uid: None,
             fetch_user=AsyncMock(side_effect=http_error(discord.NotFound, 404)),
             get_guild=lambda gid: self.guild if gid == GUILD else None,
+            dispatch=MagicMock(),
         )
         self.cog = Moderation(self.bot, self.store)
         self.mod = make_member(self.guild, 10, position=5, mod=True)
@@ -346,6 +347,7 @@ class JailTests(ModerationCase):
         self.assertEqual(self.friend.roles, [own, self.role])
         self.friend.move_to.assert_awaited_once_with(None, reason="Vào tù")
         self.assertIn("<@20>", self.jail.send.await_args.args[0])
+        self.bot.dispatch.assert_called_once_with("member_jailed", self.friend)
 
         await self.cog.release_due()
         self.assertIn(self.role, self.friend.roles)
@@ -733,6 +735,8 @@ class ChannelLockTests(ModerationCase):
     async def test_jailing_twice_still_restores_the_first_state(self):
         await self.run_command(Moderation.jail, self.mod, self.friend, "10m")
         await self.run_command(Moderation.jail, self.mod, self.friend, "1h")
+        # Bigdeck chỉ ra chào khi mới vào, không chào lại lúc đổi án.
+        self.bot.dispatch.assert_called_once_with("member_jailed", self.friend)
         await self.run_command(Moderation.unjail, self.mod, self.friend)
         self.assertNotIn(self.friend, self.lounge.overwrites)
         self.assertIs(self.vip.overwrites_for(self.friend).view_channel, True)

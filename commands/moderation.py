@@ -276,6 +276,8 @@ class Moderation(commands.Cog):
             f"{rules.format_duration(rules.PENANCE_REWARD_SECONDS)}. Gõ `!án` xem còn bao lâu.",
             target,
         )
+        if not serving:
+            self.bot.dispatch("member_jailed", target)
         warning = ""
         if still_open:
             names = ", ".join(item.mention for item in still_open[:10])

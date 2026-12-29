@@ -36,9 +36,31 @@ RETRY_STATUSES = {429, 500, 502, 503, 504}
 MESSAGES_PER_WINDOW = 20
 WINDOW_SECONDS = 600
 ERROR_NOTICE_SECONDS = 300
+# Tự chen vào: chờ họ gõ xong, cách lần nói trước một phút, và không hỏi DeepSeek liên tục
+# khi hắn cứ chọn im.
+CHIME_DELAY_SECONDS = 4
+CHIME_GAP_SECONDS = 60
+LISTEN_GAP_SECONDS = 20
+FOLLOW_UP_SECONDS = 45
 
 TIRED_LINE = "m nói nhiều quá, t mỏi mồm rồi. lát quay lại =))"
 ERROR_LINE = "lag quá đợi tí"
+
+SILENT_REPLY = "[im]"
+CHIME_NOTE = (
+    "Lần này không ai gọi mày, mày chỉ đang ngồi nghe. Có gì đáng khịa, đáng cười hay hỏi trống "
+    "không thì chen vào đúng một câu ngắn. Họ đang nói chuyện riêng với nhau, chuyện nghiêm túc, "
+    f"hoặc mày không có gì hay để nói thì chỉ trả lời {SILENT_REPLY}"
+)
+FOLLOW_UP_NOTE = (
+    "Người này vừa nói chuyện với mày xong và nhắn tiếp, không gọi tên mày. Câu đó nối tiếp chuyện "
+    "với mày thì đáp tiếp. Câu gọi hay rủ người khác (kiểu \"A ơi vô đây\"), hoặc đã khép chuyện, thì "
+    f"không phải nói với mày: chỉ trả lời {SILENT_REPLY}"
+)
+GREET_NOTE = (
+    "Người này vừa bị tống vào tù, chưa nói gì. Ra chào bạn tù mới bằng một câu, khịa cái tội của họ. "
+    "Đừng nhắc lại hướng dẫn hay hạn tù mà Peto vừa ghi."
+)
 
 PERSONA = """
 Mày là Bigdeck, tù nhân lâu năm nhất trong nhà tù của một server Discord bạn bè.
@@ -79,6 +101,11 @@ ghi tên mình ở đầu.
 """.strip()
 
 _NAME = re.compile(r"(?<!\w)big\s?deck(?!\w)", re.IGNORECASE)
+_CALLING = re.compile(r"(?<!\w)(\w+)\s+ơi(?!\w)")
+_NOT_NAMES = {"trời", "giời", "má", "mẹ", "ôi", "m", "mày", "ai", "ông", "cha", "anh", "ca", "bro", "tù"}
+_SILENCE = re.compile(r"^\W*im(?:\s+lặng)?\W*$|\[\s*im\b", re.IGNORECASE)
+# Lâu lâu model chép lại tin vừa đọc trong ngoặc vuông trước khi trả lời.
+_QUOTED = re.compile(r"^\s*\[[^\]\n]{1,60}:[^\]\n]*\]\s*")
 _OWN_LABEL = re.compile(r"^\s*big\s?deck\s*:\s*", re.IGNORECASE)
 
 
@@ -92,6 +119,16 @@ class DeepSeekError(RuntimeError):
 
 def calls_bigdeck(text: str) -> bool:
     return bool(_NAME.search(text or ""))
+
+
+def calls_someone_else(text: str) -> bool:
+    """"Rei ơi vô voice đi" không phải nói với Bigdeck; "trời ơi" thì không gọi ai cả."""
+    called = _CALLING.findall(str(text or "").casefold())
+    return any(word not in _NOT_NAMES and not word.endswith("deck") for word in called)
+
+
+def wants_silence(reply: str) -> bool:
+    return bool(_SILENCE.search(reply))
 
 
 def describe_speaker(name: str, inmate, now: int) -> str:
@@ -116,7 +153,7 @@ def with_game_facts(situation: str, facts: str) -> str:
 
 
 def clean_reply(text: str) -> str:
-    text = _OWN_LABEL.sub("", str(text or "").strip()).strip()
+    text = _OWN_LABEL.sub("", _QUOTED.sub("", str(text or "").strip())).strip()
     if len(text) > MAX_REPLY_CHARS:
         text = text[:MAX_REPLY_CHARS].rsplit(" ", 1)[0] + "…"
     return text
@@ -210,6 +247,11 @@ class JailBot(discord.Client):
         self._answering: set[int] = set()
         self._turn = asyncio.Lock()
         self._error_notice_at = float("-inf")
+        self._no_permission_at = float("-inf")
+        self._chimes: dict[int, asyncio.Task] = {}
+        self._spoke_at: dict[int, float] = {}
+        self._listened_at: dict[int, float] = {}
+        self._partner: dict[int, int | None] = {}
 
     async def on_ready(self) -> None:
         logger.info("%s sẵn sàng trong nhà tù (%s server)", NAME, len(self.guilds))
@@ -221,51 +263,60 @@ class JailBot(discord.Client):
         return getattr(getattr(replied, "author", None), "id", None) == self.user.id
 
     async def on_message(self, message: discord.Message) -> None:
-        if message.guild is None or message.author.bot or not self._is_called(message):
+        if message.guild is None or message.author.bot or rules.jail_action(message.content) is not None:
             return
         store = self._get_store()
-        if store is None or rules.jail_action(message.content) is not None:
+        if store is None:
             return
         settings = await store.settings(message.guild.id)
-        if message.channel.id != settings.jail_channel_id:
+        if message.channel.id != settings.jail_channel_id or not self._can_talk(message.channel):
+            return
+        if not self._is_called(message):
+            self._consider_chiming_in(message, store)
             return
         person = message.author.id
         # Đang trả lời dở người này thì bỏ qua, họ gọi dồn cũng không xếp hàng.
         if person in self._answering:
             return
+        self._cancel_chime(message.channel.id)
         self._answering.add(person)
         try:
-            if await self._has_quota(message):
+            if self._take_quota(person):
                 await self._answer(message, store)
+            elif len(self._recent[person]) == MESSAGES_PER_WINDOW:
+                # Báo đúng một lần, những tin sau đó im luôn.
+                self._recent[person].append(time.monotonic())
+                await message.reply(TIRED_LINE, mention_author=False)
         except discord.HTTPException as error:
             logger.warning("%s không gửi được tin (channel=%s): %s", NAME, message.channel.id, error)
         finally:
             self._answering.discard(person)
 
-    async def _has_quota(self, message: discord.Message) -> bool:
+    def _can_talk(self, channel) -> bool:
+        """Thiếu quyền gửi thì đừng tốn tiền hỏi DeepSeek; nhắc trong log mỗi giờ một lần."""
+        me = channel.guild.me
+        if me is None or channel.permissions_for(me).send_messages:
+            return True
+        if time.monotonic() - self._no_permission_at >= 3600:
+            self._no_permission_at = time.monotonic()
+            logger.warning("%s thiếu quyền Send Messages ở kênh nhà tù %s", NAME, channel.id)
+        return False
+
+    def _take_quota(self, person: int) -> bool:
         now = time.monotonic()
-        recent = self._recent[message.author.id]
+        recent = self._recent[person]
         while recent and now - recent[0] >= WINDOW_SECONDS:
             recent.popleft()
-        if len(recent) > MESSAGES_PER_WINDOW:
+        if len(recent) >= MESSAGES_PER_WINDOW:
             return False
         recent.append(now)
-        if len(recent) > MESSAGES_PER_WINDOW:
-            # Báo đúng một lần, những tin sau đó im luôn.
-            await message.reply(TIRED_LINE, mention_author=False)
-            return False
         return True
 
     async def _answer(self, message: discord.Message, store) -> None:
         async with self._turn:
             async with message.channel.typing():
-                inmate = await store.inmate(message.guild.id, message.author.id)
-                situation = describe_speaker(message.author.display_name, inmate, int(time.time()))
-                history = await self._history(message)
-                facts = self.students.facts([text for _name, text in history])
-                situation = with_game_facts(situation, facts)
                 try:
-                    reply = await ask_deepseek(self._api_key, build_messages(history, situation))
+                    reply = await self._compose(message.channel, message, store)
                 except DeepSeekError as error:
                     logger.warning("DeepSeek không trả lời (guild=%s): %s", message.guild.id, error)
                     if time.monotonic() - self._error_notice_at < ERROR_NOTICE_SECONDS:
@@ -273,14 +324,108 @@ class JailBot(discord.Client):
                     self._error_notice_at = time.monotonic()
                     reply = ERROR_LINE
             await message.reply(reply, mention_author=False)
+            self._spoke(message.channel.id, message.author.id)
 
-    async def _history(self, message: discord.Message) -> list[tuple[str | None, str]]:
-        lines = [(message.author.display_name, message.clean_content or "(gọi m)")]
+    async def _compose(self, channel, message, store, *, person=None, note: str = "") -> str:
+        """Soạn một câu. ``person`` là người được nhắc tới khi không phải tác giả ``message``."""
+        person = person or message.author
+        inmate = await store.inmate(channel.guild.id, person.id)
+        situation = describe_speaker(person.display_name, inmate, int(time.time()))
+        history = await self._history(channel, message)
+        if not history:
+            history = [(person.display_name, "(vừa vào tù, chưa nói gì)")]
+        situation = with_game_facts(situation, self.students.facts([text for _name, text in history]))
+        return await ask_deepseek(
+            self._api_key, build_messages(history, f"{situation}\n\n{note}" if note else situation)
+        )
+
+    async def _history(self, channel, message) -> list[tuple[str | None, str]]:
+        lines = []
+        if message is not None:
+            lines.append((message.author.display_name, message.clean_content or "(gọi m)"))
         try:
-            async for old in message.channel.history(limit=HISTORY_MESSAGES, before=message):
+            async for old in channel.history(limit=HISTORY_MESSAGES, before=message):
                 if old.clean_content:
                     name = None if old.author.id == self.user.id else old.author.display_name
                     lines.append((name, old.clean_content))
         except discord.HTTPException as error:
             logger.info("%s không đọc được tin cũ: %s", NAME, type(error).__name__)
         return lines[::-1]
+
+    # ---- Tự chen vào khi không ai gọi ----
+
+    def _spoke(self, channel_id: int, partner: int | None) -> None:
+        self._spoke_at[channel_id] = time.monotonic()
+        self._partner[channel_id] = partner
+
+    def _cancel_chime(self, channel_id: int) -> None:
+        task = self._chimes.pop(channel_id, None)
+        if task is not None:
+            task.cancel()
+
+    def _consider_chiming_in(self, message: discord.Message, store) -> None:
+        if not message.content.strip():
+            return
+        channel_id, now = message.channel.id, time.monotonic()
+        since = now - self._spoke_at.get(channel_id, float("-inf"))
+        # Người vừa nói chuyện với hắn thường đáp luôn mà không bấm reply.
+        following_up = (
+            self._partner.get(channel_id) == message.author.id
+            and since < FOLLOW_UP_SECONDS
+            and not message.mentions  # Tag hoặc reply người khác.
+            and not calls_someone_else(message.content)
+        )
+        if not following_up and since < CHIME_GAP_SECONDS:
+            return
+        if not following_up and now - self._listened_at.get(channel_id, float("-inf")) < LISTEN_GAP_SECONDS:
+            return
+        # Chờ họ gõ xong mấy tin liền nhau rồi mới nghĩ một lần cho cả cụm.
+        self._cancel_chime(channel_id)
+        self._chimes[channel_id] = asyncio.create_task(self._chime_in(message, store, following_up))
+
+    async def _chime_in(self, message: discord.Message, store, following_up: bool) -> None:
+        channel = message.channel
+        spoke_at = self._spoke_at.get(channel.id)
+        try:
+            await asyncio.sleep(CHIME_DELAY_SECONDS)
+            # Từ đây không hủy giữa chừng nữa, tin mới tới sẽ được xét ở lượt sau.
+            self._chimes.pop(channel.id, None)
+            self._listened_at[channel.id] = time.monotonic()
+            if following_up and not self._take_quota(message.author.id):
+                return
+            async with self._turn:
+                # Trong lúc chờ hắn đã trả lời ai đó rồi thì thôi, khỏi nói hai câu liền.
+                if self._spoke_at.get(channel.id) != spoke_at:
+                    return
+                note = FOLLOW_UP_NOTE if following_up else CHIME_NOTE
+                reply = await self._compose(channel, message, store, note=note)
+                if not wants_silence(reply):
+                    await channel.send(reply)
+                    self._spoke(channel.id, message.author.id)
+        except DeepSeekError as error:
+            logger.info("%s bỏ qua một lượt góp lời: %s", NAME, error)
+        except discord.HTTPException as error:
+            logger.warning("%s không góp lời được (channel=%s): %s", NAME, channel.id, error)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("%s góp lời bị lỗi", NAME)
+
+    async def greet(self, guild_id: int, person) -> None:
+        """Ra chào người vừa bị Peto tống vào tù."""
+        store = self._get_store()
+        if store is None or not self.is_ready():
+            return
+        await asyncio.sleep(CHIME_DELAY_SECONDS)
+        channel = self.get_channel((await store.settings(guild_id)).jail_channel_id or 0)
+        if channel is None or not self._can_talk(channel):
+            return
+        self._cancel_chime(channel.id)
+        try:
+            async with self._turn:
+                reply = await self._compose(channel, None, store, person=person, note=GREET_NOTE)
+                if not wants_silence(reply):
+                    await channel.send(reply)
+                    self._spoke(channel.id, person.id)
+        except (DeepSeekError, discord.HTTPException) as error:
+            logger.info("%s không chào được người mới: %s", NAME, error)
