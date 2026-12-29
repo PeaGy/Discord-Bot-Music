@@ -72,7 +72,8 @@ not part of the normal unit suite.
   `commands/moderation.py` holds the commands, jail building, and release loop; `record_card.py` draws
   the `/hoso` card with system fonts (blocking Pillow work, always call it in a thread).
 - `jail_bot.py` / `features/jail_companion.py`: Bigdeck, an optional second Discord client in the same process
-  that chats in the jail through DeepSeek with its own token and prompt.
+  that chats in the jail through DeepSeek with its own token and prompt. `blue_archive.py` looks characters up by
+  name in a daily SchaleDB copy; keep it to combat data and keep the last good copy when a refresh fails.
 - `tests/`: offline-first unit and regression tests.
 - `scripts/manual/`: opt-in diagnostics that may contact external services.
 

@@ -50,9 +50,17 @@ class PromptTests(unittest.TestCase):
 
 
 class FakeResponse:
-    def __init__(self, status, data=None): self.status, self._data = status, data
+    def __init__(self, status, text=None, *, hang=False):
+        self.status, self.hang = status, hang
+        self._data = {"choices": [{"message": {"content": text}}]} if text is not None else {"choices": []}
+
     async def json(self): return self._data
-    async def __aenter__(self): return self
+
+    async def __aenter__(self):
+        if self.hang:
+            await asyncio.sleep(60)
+        return self
+
     async def __aexit__(self, *_): return False
 
 
@@ -63,21 +71,31 @@ class DeepSeekTests(unittest.IsolatedAsyncioTestCase):
         session.__aenter__ = AsyncMock(return_value=session)
         session.__aexit__ = AsyncMock(return_value=False)
         self.session = session
+        real_sleep = asyncio.sleep
         with patch("jail_bot.aiohttp.ClientSession", return_value=session), \
-                patch("jail_bot.asyncio.sleep", AsyncMock()):
-            return await jail_bot.ask_deepseek("khóa-bí-mật", [])
+                patch("jail_bot.HEDGE_SECONDS", 0.02), \
+                patch("jail_bot.asyncio.sleep", lambda seconds: real_sleep(0 if seconds < 5 else seconds)):
+            return await asyncio.wait_for(jail_bot.ask_deepseek("khóa-bí-mật", []), 5)
 
-    async def test_success_after_overload(self):
-        good = FakeResponse(200, {"choices": [{"message": {"content": "gì m"}}]})
-        self.assertEqual(await self.ask(FakeResponse(503), good), "gì m")
+    async def test_retries_an_overloaded_server(self):
+        self.assertEqual(await self.ask(FakeResponse(503), FakeResponse(200, "gì m")), "gì m")
         self.assertEqual(self.session.post.call_args.kwargs["json"]["thinking"], {"type": "disabled"})
 
-    async def test_errors_do_not_retry_or_leak_the_key(self):
-        for responses in ((FakeResponse(402),), (asyncio.TimeoutError(),), (FakeResponse(200, {"choices": []}),) * 2):
+    async def test_stuck_request_is_overtaken_by_another(self):
+        self.assertEqual(await self.ask(FakeResponse(200, "chậm", hang=True), FakeResponse(200, "nhanh")), "nhanh")
+        # Lượt thứ hai lỗi thì vẫn còn lượt thứ ba, không phải chờ lượt đang treo.
+        stuck = FakeResponse(200, "chậm", hang=True)
+        self.assertEqual(await self.ask(stuck, FakeResponse(500), FakeResponse(200, "ba")), "ba")
+        self.assertEqual(asyncio.all_tasks() - {asyncio.current_task()}, set())
+
+    async def test_failures_are_bounded_and_never_leak_the_key(self):
+        cases = (((FakeResponse(402),), 1), ((FakeResponse(401),), 1), ((asyncio.TimeoutError(),) * 3, 3),
+                 ((FakeResponse(200),) * 3, 3), ((FakeResponse(200, " "),) * 3, 3))
+        for responses, calls in cases:
             with self.assertRaises(jail_bot.DeepSeekError) as caught:
                 await self.ask(*responses)
             self.assertNotIn("khóa", str(caught.exception))
-            self.assertEqual(self.session.post.call_count, len(responses))
+            self.assertEqual(self.session.post.call_count, calls)
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
@@ -129,6 +147,13 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["content"] for m in messages if m["role"] != "system"], ["U8: alo", "sao", "Mây: bigdeck ơi"])
         self.assertIn("ăn vụng bánh", messages[-2]["content"])
 
+    async def test_game_facts_reach_the_model(self):
+        self.client.students = SimpleNamespace(facts=lambda lines: "- Mika: SMG" if "mika" in lines[-1] else "")
+        await self.client.on_message(self.message("bigdeck mika xài súng gì"))
+        self.assertIn("- Mika: SMG", self.ask.await_args.args[1][-2]["content"])
+        await self.client.on_message(self.message())
+        self.assertNotIn("Dữ liệu Blue Archive", self.ask.await_args.args[1][-2]["content"])
+
     async def test_quota_warns_once_then_stays_silent(self):
         replies = []
         for _ in range(jail_bot.MESSAGES_PER_WINDOW + 3):
@@ -163,6 +188,7 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
         for error in (discord.LoginFailure("x"), discord.PrivilegedIntentsRequired(None), RuntimeError("x")):
             cog = jail_companion.JailCompanion(MagicMock(), "token-bí-mật", "k")
             with patch.object(cog.client, "start", AsyncMock(side_effect=error)), \
+                    patch.object(cog.client.students, "keep_fresh", AsyncMock()), \
                     self.assertLogs(jail_companion.logger, "ERROR") as logs:
                 await cog.cog_load()
                 await cog._task

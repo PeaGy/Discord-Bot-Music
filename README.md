@@ -62,7 +62,7 @@ Bạn không thể tự host? mời bot về server của bạn 👉 [Add Pearto
 
 ### 🎭Bigdeck, bạn tù (tùy chọn)
 
-Bot thứ hai chạy cùng Peto, chỉ trò chuyện trong kênh nhà tù khi được tag, reply hoặc gọi "bigdeck". Bigdeck dùng DeepSeek, biết tội và hạn tù của người đang nói nhưng không thể thả ai hay đổi án. Đặt `JAIL_BOT_TOKEN` và `DEEPSEEK_API_KEY` trong `.env`, bật **Message Content Intent**, rồi cấp quyền View Channel, Send Messages và Read Message History ở kênh nhà tù. Tin nhắn gần đây trong kênh đó được gửi tới DeepSeek.
+Bot thứ hai chạy cùng Peto, chỉ trò chuyện trong kênh nhà tù khi được tag, reply hoặc gọi "bigdeck". Bigdeck dùng DeepSeek, biết tội và hạn tù của người đang nói nhưng không thể thả ai hay đổi án. Khi có người hỏi về học sinh Blue Archive, Bigdeck tra vũ khí, vai trò và skill EX từ dữ liệu [SchaleDB](https://schaledb.com), cập nhật mỗi ngày vào `blue_archive_students.json`. Đặt `JAIL_BOT_TOKEN` và `DEEPSEEK_API_KEY` trong `.env`, bật **Message Content Intent**, rồi cấp quyền View Channel, Send Messages và Read Message History ở kênh nhà tù. Tin nhắn gần đây trong kênh đó được gửi tới DeepSeek.
 
 ### 🖼️Danbooru
 

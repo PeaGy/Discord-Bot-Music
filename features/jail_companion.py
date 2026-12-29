@@ -19,6 +19,7 @@ class JailCompanion(commands.Cog):
         self._token = token
         self.client = JailBot(api_key, self._store)
         self._task: asyncio.Task | None = None
+        self._students_task: asyncio.Task | None = None
 
     def _store(self):
         moderation = self.bot.get_cog("Moderation")
@@ -26,11 +27,13 @@ class JailCompanion(commands.Cog):
 
     async def cog_load(self):
         self._task = asyncio.create_task(self._run())
+        self._students_task = asyncio.create_task(self.client.students.keep_fresh())
 
     async def cog_unload(self):
         await self.client.close()
-        if self._task:
-            self._task.cancel()
+        for task in (self._task, self._students_task):
+            if task:
+                task.cancel()
 
     async def _run(self):
         try:
