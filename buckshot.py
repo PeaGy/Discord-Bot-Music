@@ -12,8 +12,6 @@ MAX_LIVES = 5
 MAX_ITEMS = 8
 MIN_SHELLS, MAX_SHELLS = 2, 8
 MEDICINE_CHANCE = 0.5
-# Nhà cái chỉ tự bắn mình khi khả năng trúng đạn thật không quá mức này.
-SELF_SHOT_CHANCE = 0.34
 LOG_LINES = 25
 LIVE, BLANK = "🔴", "⚪"
 
@@ -248,12 +246,14 @@ class Game:
             return
         if chance <= 0.34 and reach("inverter"):
             return
-        if chance >= 0.5:
+        if chance > 0.5:
             if self.shells_left > 1 and reach("cuffs"):
                 return
             if chance >= 0.65 and foe.lives > 1 and reach("saw"):
                 return
-        self.shoot(who, who if chance <= SELF_SHOT_CHANCE else 1 - who)
+        # Như nhà cái ở chế độ Double or Nothing: loại nào còn nhiều hơn thì tin loại đó.
+        at_foe = self.rng.random() < 0.5 if chance == 0.5 else chance > 0.5
+        self.shoot(who, 1 - who if at_foe else who)
 
     # --- Nội bộ ------------------------------------------------------------
 

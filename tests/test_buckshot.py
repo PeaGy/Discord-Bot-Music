@@ -161,12 +161,27 @@ class DealerTests(unittest.TestCase):
             with patch.object(game, "shoot") as shoot:
                 game.dealer_move()
             shoot.assert_called_once_with(DEALER, DEALER)
-        for shells in ("LBLB", "BLBL"):
+        for shells in ("LLLB", "BLLL"):
             game = setup(shells)
             game.turn = DEALER
             with patch.object(game, "shoot") as shoot:
                 game.dealer_move()
             shoot.assert_called_once_with(DEALER, PLAYER)
+
+    def test_dealer_flips_a_coin_when_both_kinds_are_equal(self):
+        targets = []
+        for seed in range(20):
+            picked = set()
+            for shells in ("LBLB", "BLBL"):
+                game = setup(shells, seed=seed)
+                game.turn = DEALER
+                game.rng = random.Random(seed)
+                with patch.object(game, "shoot") as shoot:
+                    game.dealer_move()
+                picked.add(shoot.call_args.args[1])
+            self.assertEqual(len(picked), 1)
+            targets += picked
+        self.assertEqual(set(targets), {PLAYER, DEALER})
 
     def test_dealer_never_reveals_what_it_saw(self):
         for key in ("glass", "phone"):
