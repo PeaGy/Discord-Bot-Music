@@ -261,7 +261,8 @@ test.
 - Buckshot: outcomes come only from the shuffled shells. The dealer must decide from `live_chance`, never from
   `shells`, and its lines are fixed text without AI. Sentences change only through `gamble_refusal` and
   `settle_gamble` in the Moderation cog. Jail code must leave the casino channel's permissions alone. Games live
-  in memory; one cut off by a restart does not count.
+  in memory; one cut off by a restart does not count. Anyone not in jail gets a practice game, which must never
+  touch a sentence.
 
 ## Game notifications
 

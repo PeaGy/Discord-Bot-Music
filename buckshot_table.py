@@ -21,11 +21,15 @@ START_ID = "buckshot:start"
 RULES_ID = "buckshot:rules"
 GAME_PREFIX = "buckshot:game:"
 LOBBY_SEARCH = 50
+LOBBY_TITLE = "## Buckshot Roulette"
+# Bàn chơi thử xong thì tự dọn, kẻo lấn hết kênh của tù nhân.
+PRACTICE_CLEANUP_SECONDS = 300
 ACCENT = discord.Colour.dark_red()
 STAKES = (
     f"-# Thắng: ra tù ngay. Thua: cộng {rules.format_duration(rules.GAMBLE_PENALTY_SECONDS)}, "
     f"tối đa {rules.format_duration(rules.GAMBLE_MAX_PENALTY_SECONDS)} mỗi án. "
-    f"Bỏ bàn {rules.format_duration(IDLE_SECONDS)} là thua."
+    f"Bỏ bàn {rules.format_duration(IDLE_SECONDS)} là thua.\n"
+    "-# Không ở tù thì ngồi vào là chơi thử, thắng thua không ảnh hưởng gì."
 )
 RULES_TEXT = f"## Luật bàn\n{RULES}\n\n{ITEM_RULES}\n\n{STAKES}"
 
@@ -97,7 +101,7 @@ class LobbyView(discord.ui.LayoutView):
     def __init__(self, casino: Casino, text: str = ""):
         super().__init__(timeout=None)
         text = text or (
-            "## Buckshot Roulette\nMột khẩu súng. Hai kẻ ngồi đối diện. Một người đứng dậy.\n"
+            f"{LOBBY_TITLE}\nMột khẩu súng. Hai kẻ ngồi đối diện. Một người đứng dậy.\n"
             f"{RULES}\n{STAKES}"
         )
         self.add_item(discord.ui.Container(
@@ -133,12 +137,17 @@ class ItemSelect(discord.ui.Select):
 
 
 class GameView(discord.ui.LayoutView):
-    def __init__(self, casino: Casino, player, guild_id: int, game: Game | None = None):
+    def __init__(
+        self, casino: Casino, player, guild_id: int, game: Game | None = None, *, practice: bool = False
+    ):
         super().__init__(timeout=IDLE_SECONDS)
+        self.practice = practice
+        self.title = "Bàn chơi thử của" if practice else "Bàn của"
         self.casino, self.player, self.guild_id = casino, player, guild_id
         self.name = discord.utils.escape_markdown(player.display_name)
         self.game = game or Game()
         self.message: discord.Message | None = None
+        self._edit_message = None
         self.busy = False
         self.stealing = False
         self.closed = False
@@ -153,7 +162,7 @@ class GameView(discord.ui.LayoutView):
         if self.stealing:
             prompt = "Ngươi muốn lấy món nào của ta?"
         parts = [
-            discord.ui.TextDisplay(f"## Bàn của {self.name}\n{describe(game, self.name)}"),
+            discord.ui.TextDisplay(f"## {self.title} {self.name}\n{describe(game, self.name)}"),
             discord.ui.Separator(),
             discord.ui.TextDisplay("\n".join(game.log) + f"\n\n**{prompt}**"),
         ]
@@ -192,7 +201,9 @@ class GameView(discord.ui.LayoutView):
         self.busy = True
         try:
             await interaction.response.defer()
-            if not await self.casino.still_serving(self.guild_id, self.player.id):
+            # Sửa qua lượt bấm thì mỗi bàn có hạn mức riêng, nhiều bàn không làm chậm nhau.
+            self._edit_message = interaction.edit_original_response
+            if not self.practice and not await self.casino.still_serving(self.guild_id, self.player.id):
                 await self._close("Ngươi không còn là tù nhân. Ván này bỏ.")
                 return
             try:
@@ -229,7 +240,7 @@ class GameView(discord.ui.LayoutView):
 
     async def _edit(self, view: discord.ui.LayoutView) -> None:
         try:
-            await self.message.edit(view=view)
+            await (self._edit_message or self.message.edit)(view=view)
             self.stuck = False
         except discord.HTTPException as error:
             self.stuck = True
@@ -246,7 +257,12 @@ class GameView(discord.ui.LayoutView):
         await self._finish(False)
 
     async def _finish(self, won: bool) -> None:
-        result = await self.casino.settle(self.guild_id, self.player.id, won)
+        if self.practice:
+            result = "Ngươi thắng. Chơi thử nên không có gì để nhận." if won else (
+                "Ngươi thua. Chơi thử nên không cộng án."
+            )
+        else:
+            result = await self.casino.settle(self.guild_id, self.player.id, won)
         await self._close(result, won)
 
     async def _close(self, result: str, won: bool | None = None) -> None:
@@ -255,9 +271,11 @@ class GameView(discord.ui.LayoutView):
         self.stop()
         title = {True: "thắng", False: "thua", None: "dừng"}[won]
         await self._edit(LobbyView(self.casino, (
-            f"## Bàn của {self.name}: {title}\n{describe(self.game, self.name)}\n\n"
+            f"## {self.title} {self.name}: {title}\n{describe(self.game, self.name)}\n\n"
             + "\n".join(self.game.log) + f"\n\n**{result}**"
         )))
+        if self.practice:
+            await self.message.delete(delay=PRACTICE_CLEANUP_SECONDS)
 
 
 class Casino:
@@ -283,14 +301,16 @@ class Casino:
             async for message in channel.history(limit=LOBBY_SEARCH):
                 if message.author.id != self.client.user.id:
                     continue
-                ids = {getattr(item, "custom_id", None) or "" for item in _walk(message.components)}
+                parts = list(_walk(message.components))
+                ids = {getattr(item, "custom_id", None) or "" for item in parts}
                 if any(custom_id.startswith(GAME_PREFIX) for custom_id in ids):
                     # Ván dở từ trước khi khởi động lại: nút đã chết, trả lại lời mời.
                     await message.edit(view=LobbyView(
                         self, "## Bàn đã dọn\nVán này bị ngắt giữa chừng nên không tính.\n" + STAKES
                     ))
+                elif any(str(getattr(item, "content", "")).startswith(LOBBY_TITLE) for item in parts):
+                    await message.edit(view=LobbyView(self))  # Luật có thể vừa đổi.
                     invited = True
-                invited = invited or START_ID in ids
             if not invited:
                 await channel.send(view=LobbyView(self))
         except discord.HTTPException as error:
@@ -309,12 +329,13 @@ class Casino:
         self._seated.add(seat)
         view = None
         try:
-            refusal = await moderation.gamble_refusal(guild_id, player.id)
+            practice = not await moderation.is_serving(guild_id, player.id)
+            refusal = None if practice else await moderation.gamble_refusal(guild_id, player.id)
             if refusal:
                 await interaction.response.send_message(refusal, ephemeral=True)
                 return
             await interaction.response.defer()
-            table = GameView(self, player, guild_id)
+            table = GameView(self, player, guild_id, practice=practice)
             table.message = await interaction.channel.send(view=table)
             view = table
         except discord.HTTPException as error:

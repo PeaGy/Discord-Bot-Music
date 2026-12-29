@@ -66,7 +66,7 @@ Bot thứ hai chạy cùng Peto, chỉ trò chuyện trong kênh nhà tù. Bigde
 
 ### 🔫Sòng Buckshot (tùy chọn)
 
-Tù nhân bấm **Ngồi vào bàn** trong kênh sòng để chơi Buckshot Roulette với Bigdeck: mỗi bên 5 máu, 9 loại đồ, từ lần nạp đạn thứ hai mới phát đồ. Thắng thì ra tù ngay, thua cộng 10 phút (tối đa 2 giờ mỗi án), nghỉ 2 phút giữa hai ván, bỏ bàn 2 phút là thua. Thứ tự đạn do code xáo và nhà cái không biết trước. Lời nhà cái viết sẵn, không gọi AI.
+Tù nhân bấm **Ngồi vào bàn** trong kênh sòng để chơi Buckshot Roulette với Bigdeck: mỗi bên 5 máu, 9 loại đồ, từ lần nạp đạn thứ hai mới phát đồ. Thắng thì ra tù ngay, thua cộng 10 phút (tối đa 2 giờ mỗi án), nghỉ 2 phút giữa hai ván, bỏ bàn 2 phút là thua. Thứ tự đạn do code xáo và nhà cái không biết trước. Lời nhà cái viết sẵn, không gọi AI. Người không ở tù bấm vào thì được chơi thử: thắng thua không ảnh hưởng gì, bàn tự dọn sau 5 phút.
 
 Đặt `JAIL_CASINO_CHANNEL_ID` trong `.env` (cần Bigdeck đang chạy) rồi chỉnh quyền kênh:
 

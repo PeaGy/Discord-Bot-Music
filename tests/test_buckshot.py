@@ -187,7 +187,7 @@ class Response:
 def click(user, channel, custom_id="x"):
     return SimpleNamespace(
         user=user, guild_id=GUILD, channel=channel, channel_id=channel.id,
-        response=Response(), data={"custom_id": custom_id},
+        response=Response(), data={"custom_id": custom_id}, edit_original_response=channel.edit,
     )
 
 
@@ -202,8 +202,10 @@ def ids_of(view) -> set[str]:
 class TableTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.user = SimpleNamespace(id=20, display_name="Mây")
-        self.message = SimpleNamespace(edit=AsyncMock())
-        self.channel = SimpleNamespace(id=55, send=AsyncMock(return_value=self.message))
+        self.message = SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
+        self.channel = SimpleNamespace(
+            id=55, send=AsyncMock(return_value=self.message), edit=self.message.edit
+        )
         self.moderation = SimpleNamespace(
             gamble_refusal=AsyncMock(return_value=None), is_serving=AsyncMock(return_value=True),
             settle_gamble=AsyncMock(return_value=1234),
@@ -228,7 +230,7 @@ class TableTests(unittest.IsolatedAsyncioTestCase):
         return self.message.edit.await_args.kwargs["view"]
 
     async def test_refused_player_gets_a_private_reason(self):
-        self.moderation.gamble_refusal.return_value = "Bàn này chỉ dành cho tù nhân."
+        self.moderation.gamble_refusal.return_value = "Súng còn nóng."
         interaction = click(self.user, self.channel)
         await self.casino.start(interaction)
         self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
@@ -255,6 +257,29 @@ class TableTests(unittest.IsolatedAsyncioTestCase):
         await view.act(click(self.user, self.channel), "self")
         self.moderation.settle_gamble.assert_awaited_with(GUILD, 20, False)
         self.assertIn("Cộng 10 phút", text_of(self.shown()))
+
+    async def test_free_people_practice_without_touching_any_sentence(self):
+        self.moderation.is_serving.return_value = False
+        for game, action, result in (
+            (setup("LB", lives=(5, 1)), "dealer", "Ngươi thắng"),
+            (setup("LL", lives=(1, 5)), "self", "không cộng án"),
+        ):
+            view = await self.sit(game)
+            self.assertIn("Bàn chơi thử của Mây", text_of(view))
+            await view.act(click(self.user, self.channel), action)
+            self.assertIn(result, text_of(self.shown()))
+        # Bị nhốt giữa ván thử thì ván đó vẫn là chơi thử.
+        view = await self.sit(setup("LB", lives=(5, 1)))
+        self.moderation.is_serving.return_value = True
+        await view.act(click(self.user, self.channel), "dealer")
+        self.moderation.gamble_refusal.assert_not_awaited()
+        self.moderation.settle_gamble.assert_not_awaited()
+        self.assertEqual(self.message.delete.await_count, 3)
+
+    async def test_real_games_are_kept_in_the_channel(self):
+        view = await self.sit(setup("LB", lives=(5, 1)))
+        await view.act(click(self.user, self.channel), "dealer")
+        self.message.delete.assert_not_awaited()
 
     async def test_dealer_plays_until_it_is_the_players_turn(self):
         view = await self.sit(setup("BLBLBL"))
@@ -323,6 +348,15 @@ class TableTests(unittest.IsolatedAsyncioTestCase):
         self.channel.history = history(old)
         await Casino(self.client, lambda: self.moderation, 55).open()
         self.assertIn("không tính", text_of(old.edit.await_args.kwargs["view"]))
+        self.channel.send.assert_awaited_once()  # Bàn cũ không thay được lời mời.
+        self.channel.send.reset_mock()
+        lobby = SimpleNamespace(
+            author=self.client.user, edit=AsyncMock(),
+            components=[SimpleNamespace(content="## Buckshot Roulette\nLuật cũ")],
+        )
+        self.channel.history = history(lobby)
+        await Casino(self.client, lambda: self.moderation, 55).open()
+        self.assertIn("chơi thử", text_of(lobby.edit.await_args.kwargs["view"]))
         self.channel.send.assert_not_awaited()
 
     async def test_everything_fits_discord_limits(self):
