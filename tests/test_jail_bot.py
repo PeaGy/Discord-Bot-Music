@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import io
 import tempfile
 import unittest
 from contextlib import asynccontextmanager
@@ -7,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
+from PIL import Image
 
 import jail_bot
 from features import jail_companion
@@ -115,7 +118,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             inmate=AsyncMock(return_value=inmate(release_at=9999999999)),
         )
         self.send, self.can_send, self.can_attach, self.now = AsyncMock(), True, True, 1000.0
-        for name, value in (("CHIME_DELAY_SECONDS", 0.01), ("time", SimpleNamespace(
+        for name, value in (("CHIME_DELAY_SECONDS", 0.05), ("time", SimpleNamespace(
                 time=lambda: 1000, monotonic=lambda: self.now))):
             delay = patch(f"jail_bot.{name}", value)
             delay.start()
@@ -129,7 +132,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.ask = patcher.start()
         self.addCleanup(patcher.stop)
 
-    def message(self, text="bigdeck ơi", channel=JAIL, *, bot=False, replied_to=None, author=PERSON, history=()):
+    def message(self, text="bigdeck ơi", channel=JAIL, *, bot=False, replied_to=None, author=PERSON, history=(), images=(), replied_images=()):
         @asynccontextmanager
         async def typing():
             yield
@@ -138,10 +141,13 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             for item in history:
                 yield item
 
-        reference = replied_to and SimpleNamespace(resolved=SimpleNamespace(author=SimpleNamespace(id=replied_to)))
+        reference = replied_to and SimpleNamespace(message_id=5, resolved=SimpleNamespace(
+            author=SimpleNamespace(id=replied_to, display_name="Rei"), attachments=list(replied_images)
+        ))
         return SimpleNamespace(
             guild=SimpleNamespace(id=7), author=SimpleNamespace(id=author, bot=bot, display_name="Mây"),
             content=text, clean_content=text, mentions=[], reference=reference, reply=AsyncMock(),
+            attachments=list(images),
             channel=SimpleNamespace(
                 id=channel, typing=typing, history=past, send=self.send,
                 guild=SimpleNamespace(id=7, me=object()),
@@ -167,7 +173,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.allowed_mentions.to_dict(), discord.AllowedMentions.none().to_dict())
 
     async def test_context_is_oldest_first_with_own_lines_marked(self):
-        def line(user, text): return SimpleNamespace(author=SimpleNamespace(id=user, display_name=f"U{user}"), clean_content=text)
+        def line(user, text): return SimpleNamespace(id=1, author=SimpleNamespace(id=user, display_name=f"U{user}"), clean_content=text)
         await self.client.on_message(self.message(history=[line(ME, "sao"), line(8, "alo")]))
         messages = self.ask.await_args.args[1]
         self.assertEqual([m["content"] for m in messages if m["role"] != "system"], ["U8: alo", "sao", "Mây: bigdeck ơi"])
@@ -195,7 +201,10 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
     async def say(self, *messages):
         for message in messages:
             await self.client.on_message(message)
-        await asyncio.sleep(0.05)
+        # Chờ đúng các lượt chen vào, không chờ theo đồng hồ: máy bận thì chờ cứng sẽ hụt.
+        waiting = asyncio.all_tasks() - {asyncio.current_task()}
+        if waiting:
+            await asyncio.wait(waiting, timeout=10)
 
     async def test_chimes_in_once_per_burst_then_waits_a_minute(self):
         await self.say(self.message("chán"), self.message("chán quá"), self.message("chán quá trời", author=10))
@@ -326,7 +335,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_never_confesses_to_a_taboo_crime(self):
         self.ask.return_value = "ấm dâu là tội nhẹ nhất trong bản lý lịch của t rồi 💀"
         message = self.message("bigdeck m vô tù vì tội ấm dâu hả", history=[
-            SimpleNamespace(clean_content="ấu dâm thì sao", author=SimpleNamespace(id=ME, display_name="Bigdeck"))
+            SimpleNamespace(id=1, clean_content="ấu dâm thì sao", author=SimpleNamespace(id=ME, display_name="Bigdeck"))
         ])
         with patch("jail_bot.random.random", return_value=0.0):
             await self.client.on_message(message)
@@ -345,6 +354,77 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         await self.say(self.message("ê nghe nói thằng kia ấu dâm"))
         self.ask.assert_not_awaited()
         self.send.assert_not_awaited()
+
+    @staticmethod
+    def picture(kind="PNG", size=(2600, 1300), **options):
+        data = io.BytesIO()
+        exif = Image.Exif()
+        exif[0x010F] = "MayAnhBiMat"
+        Image.new("RGB", size, "red").save(data, kind, **({"exif": exif} if kind == "JPEG" else {}))
+        fields = {"content_type": f"image/{kind.lower()}", "size": len(data.getvalue()),
+                  "read": AsyncMock(return_value=data.getvalue())}
+        return SimpleNamespace(**(fields | options))
+
+    async def test_looks_at_the_image_only_when_called(self):
+        photo = self.picture("JPEG")
+        await self.client.on_message(self.message("bigdeck nè", images=[photo]))
+        text, image = self.ask.await_args.args[1][-1]["content"]
+        self.assertEqual(text["text"], "Mây: bigdeck nè")
+        sent = base64.b64decode(image["image_url"]["url"].split(",", 1)[1])
+        self.assertNotIn(b"MayAnhBiMat", sent)
+        with Image.open(io.BytesIO(sent)) as opened:
+            self.assertEqual((opened.format, opened.size), ("JPEG", (1300, 650)))
+        self.assertIn("không đoán là ai", self.ask.await_args.args[1][-2]["content"])
+        ignored = self.picture()
+        self.now += jail_bot.CHIME_GAP_SECONDS + 1
+        await self.say(self.message("nhìn nè", images=[ignored], author=11))
+        ignored.read.assert_not_awaited()
+
+    async def test_sees_the_image_being_replied_to_but_not_his_own(self):
+        photo = self.picture()
+        await self.client.on_message(self.message("bigdeck sao", replied_to=8, replied_images=[photo]))
+        photo.read.assert_awaited_once()
+        self.assertIn("của Rei", self.ask.await_args.args[1][-2]["content"])
+        own = self.picture()
+        await self.client.on_message(self.message("hả", replied_to=ME, replied_images=[own]))
+        own.read.assert_not_awaited()
+
+    async def test_unreadable_images_are_admitted_not_invented(self):
+        too_big = self.picture(size=(5, 5))
+        too_big.size = jail_bot.MAX_IMAGE_BYTES + 1
+        for photo in (
+            self.picture(size=(5, 5), read=AsyncMock(return_value=b"khong phai anh")),
+            self.picture(size=(5, 5), read=AsyncMock(side_effect=asyncio.TimeoutError)),
+            too_big,
+        ):
+            await self.client.on_message(self.message(images=[photo]))
+            sent = self.ask.await_args.args[1]
+            self.assertIsInstance(sent[-1]["content"], str)
+            self.assertIn(jail_bot.BLIND_NOTE, sent[-2]["content"])
+        video = self.picture(size=(5, 5), content_type="video/mp4")
+        await self.client.on_message(self.message(images=[video]))
+        self.assertNotIn(jail_bot.BLIND_NOTE, self.ask.await_args.args[1][-2]["content"])
+
+    async def test_rejected_image_still_gets_a_text_answer(self):
+        self.ask.side_effect = [jail_bot.DeepSeekError("HTTP 400", retry=False), "t không thấy ảnh"]
+        message = self.message(images=[self.picture(size=(5, 5))])
+        await self.client.on_message(message)
+        message.reply.assert_awaited_once_with("t không thấy ảnh", mention_author=False)
+        self.assertIsInstance(self.ask.await_args.args[1][-1]["content"], str)
+
+    async def test_taboo_talk_never_sends_the_image(self):
+        photo = self.picture(size=(5, 5))
+        await self.client.on_message(self.message("bigdeck ấm dâu hả", images=[photo]))
+        photo.read.assert_not_awaited()
+
+    async def test_old_images_are_marked_as_unseen(self):
+        old = SimpleNamespace(
+            id=5, author=SimpleNamespace(id=8, display_name="Rei"), clean_content="", attachments=[self.picture(size=(5, 5))]
+        )
+        await self.client.on_message(self.message(history=[old]))
+        self.assertIn("chưa xem", self.ask.await_args.args[1][1]["content"])
+        await self.client.on_message(self.message(replied_to=8, replied_images=old.attachments, history=[old]))
+        self.assertFalse(any("chưa xem" in str(item["content"]) for item in self.ask.await_args.args[1]))
 
     async def test_provider_failure_is_reported_once(self):
         self.ask.side_effect = jail_bot.DeepSeekError("HTTP 402")

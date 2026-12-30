@@ -24,6 +24,9 @@ import discord
 import moderation as rules
 from blue_archive import StudentBook
 from buckshot_table import Casino, casino_facts
+from jail_vision import (
+    BLIND_NOTE, IMAGE_NOTE, MAX_IMAGE_BYTES, UNSEEN, find_image, images_of, prepare_image,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,7 @@ MAX_REPLY_CHARS = 700
 HISTORY_MESSAGES = 16
 HISTORY_CHARS = 400
 REQUEST_TIMEOUT = 30
+IMAGE_TIMEOUT = 10
 # Giờ cao điểm có lượt treo cả phút trong khi lượt khác chỉ mất một giây.
 HEDGE_SECONDS = 8
 MAX_ATTEMPTS = 3
@@ -237,8 +241,10 @@ def clean_reply(text: str) -> str:
     return text
 
 
-def build_messages(history: list[tuple[str | None, str]], situation: str) -> list[dict]:
-    """``history`` theo thứ tự cũ tới mới; tên None là tin của chính Bigdeck."""
+def build_messages(
+    history: list[tuple[str | None, str]], situation: str, image: str | None = None
+) -> list[dict]:
+    """``history`` theo thứ tự cũ tới mới; tên None là tin của chính Bigdeck. ``image`` đi với tin cuối."""
     messages = [{"role": "system", "content": PERSONA}]
     for name, text in history:
         text = text[:HISTORY_CHARS]
@@ -246,6 +252,11 @@ def build_messages(history: list[tuple[str | None, str]], situation: str) -> lis
             messages.append({"role": "assistant", "content": text})
         else:
             messages.append({"role": "user", "content": f"{name}: {text}"})
+    if image:
+        messages[-1]["content"] = [
+            {"type": "text", "text": messages[-1]["content"]},
+            {"type": "image_url", "image_url": {"url": image}},
+        ]
     # Đặt sát tin cuối để phần đầu không đổi, nhờ vậy DeepSeek tính giá cache.
     messages.insert(len(messages) - 1, {"role": "system", "content": situation})
     return messages
@@ -438,7 +449,7 @@ class JailBot(discord.Client):
         async with self._turn:
             async with message.channel.typing():
                 try:
-                    reply = await self._compose(message.channel, message, store)
+                    reply = await self._compose(message.channel, message, store, look=True)
                 except DeepSeekError as error:
                     logger.warning("DeepSeek không trả lời (guild=%s): %s", message.guild.id, error)
                     if time.monotonic() - self._error_notice_at < ERROR_NOTICE_SECONDS:
@@ -448,12 +459,17 @@ class JailBot(discord.Client):
             await self._deliver(partial(message.reply, mention_author=False), reply)
             self._spoke(message.channel.id, message.author.id)
 
-    async def _compose(self, channel, message, store, *, person=None, note: str = "") -> str:
-        """Soạn một câu. ``person`` là người được nhắc tới khi không phải tác giả ``message``."""
+    async def _compose(
+        self, channel, message, store, *, person=None, note: str = "", look: bool = False
+    ) -> str:
+        """Soạn một câu. ``person`` là người được nhắc tới khi không phải tác giả ``message``.
+
+        ``look``: được xem ảnh kèm theo, chỉ bật khi có người gọi hắn.
+        """
         person = person or message.author
         inmate = await store.inmate(channel.guild.id, person.id)
         situation = describe_speaker(person.display_name, inmate, int(time.time()))
-        history = await self._history(channel, message)
+        history = await self._history(channel, message, look)
         if not history:
             history = [(person.display_name, "(vừa vào tù, chưa nói gì)")]
         if any(is_taboo(text) for _name, text in history[-TABOO_MEMORY:]):
@@ -470,10 +486,35 @@ class JailBot(discord.Client):
         # Lúc tự chen thì không mời gửi ảnh, không thì hắn xen vào chuyện riêng chỉ để gửi ảnh.
         if note != CHIME_NOTE and (me is None or channel.permissions_for(me).attach_files):
             note = f"{self.reactions.offer()}\n\n{note}".strip()
-        reply = await ask_deepseek(
-            self._api_key, build_messages(history, f"{situation}\n\n{note}" if note else situation)
-        )
+        image, image_note = await self._look(message) if look else (None, "")
+        situation = f"{situation}\n\n{note}" if note else situation
+        try:
+            reply = await ask_deepseek(
+                self._api_key, build_messages(history, f"{situation}\n\n{image_note}".strip(), image)
+            )
+        except DeepSeekError as error:
+            if image is None or error.retry:
+                raise
+            # DeepSeek từ chối tấm ảnh thì vẫn trả lời phần chữ.
+            logger.info("DeepSeek không nhận ảnh: %s", error)
+            reply = await ask_deepseek(
+                self._api_key, build_messages(history, f"{situation}\n\n{BLIND_NOTE}")
+            )
         return TABOO_LINE if confesses_taboo(reply) else reply
+
+    async def _look(self, message) -> tuple[str | None, str]:
+        """Ảnh cần xem (data URL) và lời dặn đi kèm; không có ảnh thì (None, "")."""
+        attachment, owner = find_image(message, self.user.id)
+        if attachment is None:
+            return None, ""
+        if attachment.size > MAX_IMAGE_BYTES:
+            return None, BLIND_NOTE
+        try:
+            data = await asyncio.wait_for(attachment.read(), IMAGE_TIMEOUT)
+            return await asyncio.to_thread(prepare_image, data), IMAGE_NOTE.format(owner=owner)
+        except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as error:
+            logger.info("%s không mở được ảnh: %s", NAME, type(error).__name__)
+            return None, BLIND_NOTE
 
     async def _deliver(self, send, reply: str) -> None:
         text, image = self.reactions.take(reply)
@@ -487,17 +528,21 @@ class JailBot(discord.Client):
         if text:
             await send(text)
 
-    async def _history(self, channel, message) -> list[tuple[str | None, str]]:
+    async def _history(self, channel, message, look: bool = False) -> list[tuple[str | None, str]]:
         lines = []
+        # Tin đang được reply thì hắn xem ảnh ngay lượt này.
+        looking_at = getattr(message.reference, "message_id", None) if look and message.reference else None
         if message is not None:
-            lines.append((message.author.display_name, message.clean_content or "(gọi m)"))
+            called = "(gửi ảnh cho m)" if images_of(message) else "(gọi m)"
+            lines.append((message.author.display_name, message.clean_content or called))
         try:
             async for old in channel.history(limit=HISTORY_MESSAGES, before=message):
-                if old.clean_content:
-                    name = None if old.author.id == self.user.id else old.author.display_name
+                name = None if old.author.id == self.user.id else old.author.display_name
+                unseen = UNSEEN if name is not None and old.id != looking_at and images_of(old) else ""
+                if text := f"{old.clean_content} {unseen}".strip():
                     if name is None and is_taboo(old.clean_content):
                         continue  # Đọc lại câu lỡ miệng của mình thì dễ nói tiếp theo hướng đó.
-                    lines.append((name, old.clean_content))
+                    lines.append((name, text))
         except discord.HTTPException as error:
             logger.info("%s không đọc được tin cũ: %s", NAME, type(error).__name__)
         return lines[::-1]

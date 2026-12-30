@@ -74,6 +74,8 @@ not part of the normal unit suite.
 - `jail_bot.py` / `features/jail_companion.py`: Bigdeck, an optional second Discord client in the same process
   that chats in the jail through DeepSeek with its own token and prompt. `blue_archive.py` looks characters up by
   name in a daily SchaleDB copy; keep it to combat data and keep the last good copy when a refresh fails.
+  `jail_vision.py` prepares the one image he is shown when called; uncalled turns never fetch or send images,
+  and every image is re-encoded first so EXIF data such as GPS never leaves the bot.
   `bigdeck_reactions/` holds his images outside Git (the repo is public); copy it to the VPS separately.
 - `buckshot.py` / `buckshot_table.py`: Buckshot Roulette for inmates in `JAIL_CASINO_CHANNEL_ID`. The first file is
   pure rules plus the dealer, the second is the Discord table run by Bigdeck's client.
